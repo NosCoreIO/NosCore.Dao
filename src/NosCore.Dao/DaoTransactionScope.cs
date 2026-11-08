@@ -23,6 +23,10 @@ namespace NosCore.Dao
         {
             public DbContext? Context;
             public readonly SemaphoreSlim Lock = new(1, 1);
+
+            // A scope promises all or nothing, so once one operation failed it must not
+            // commit the rest.
+            public Exception? Failure;
         }
 
         private static readonly AsyncLocal<Holder?> Slot = new();
@@ -44,32 +48,75 @@ namespace NosCore.Dao
             var holder = Slot.Value;
             if (holder?.Context == null)
             {
-                return new Lease(fallback(), null, true);
+                return new Lease(fallback(), null);
             }
 
-            await holder.Lock.WaitAsync().ConfigureAwait(false);
+            await holder.Lock.WaitAsync();
+            return Acquired(holder, fallback);
+        }
+
+        // For a failure before any lease was taken, such as a batch whose input throws.
+        public static void Fail(Exception exception)
+        {
+            var holder = Slot.Value;
+            if (holder?.Context != null)
+            {
+                Interlocked.CompareExchange(ref holder.Failure, exception, null);
+            }
+        }
+
+        // For the sync query methods, which materialize their results before returning
+        // and can therefore hold the lease for the whole query.
+        public static Lease LeaseSync(Func<DbContext> fallback)
+        {
+            var holder = Slot.Value;
+            if (holder?.Context == null)
+            {
+                return new Lease(fallback(), null);
+            }
+
+            holder.Lock.Wait();
+            return Acquired(holder, fallback);
+        }
+
+        private static Lease Acquired(Holder holder, Func<DbContext> fallback)
+        {
             var context = holder.Context;
             if (context == null)
             {
                 holder.Lock.Release();
-                return new Lease(fallback(), null, true);
+                return new Lease(fallback(), null);
             }
 
-            return new Lease(context, holder.Lock, false);
+            return new Lease(context, holder);
         }
 
-        public readonly struct Lease(DbContext context, SemaphoreSlim? scopeLock, bool ownsContext) : IDisposable
+        // Outside a scope the lease owns a context of its own and disposes it.
+        public readonly struct Lease(DbContext context, Holder? holder) : IDisposable
         {
             public DbContext Context { get; } = context;
 
-            public void Dispose()
+            public void Fail(Exception exception)
             {
-                if (ownsContext)
+                if (holder == null)
                 {
-                    Context.Dispose();
+                    return;
                 }
 
-                scopeLock?.Release();
+                Interlocked.CompareExchange(ref holder.Failure, exception, null);
+                // Otherwise the next SaveChanges on the scope silently retries the failed changes.
+                Context.ChangeTracker.Clear();
+            }
+
+            public void Dispose()
+            {
+                if (holder == null)
+                {
+                    Context.Dispose();
+                    return;
+                }
+
+                holder.Lock.Release();
             }
         }
     }
@@ -77,7 +124,8 @@ namespace NosCore.Dao
     /// <summary>
     /// Default <see cref="IDaoTransactionScope"/>: every <see cref="Dao{TEntity,TDto,TPk}"/>
     /// call on the current async flow uses the scope's context and transaction. Scopes do
-    /// not nest - beginning one while another is active on the flow throws.
+    /// not nest - beginning one while another is active on the flow throws. A failed
+    /// <c>Try*</c> write inside the scope makes <see cref="IDaoTransaction.CommitAsync"/> throw.
     /// </summary>
     public sealed class DaoTransactionScope(Func<DbContext> dbContextBuilder) : IDaoTransactionScope
     {
@@ -99,20 +147,35 @@ namespace NosCore.Dao
 
         private sealed class DaoTransaction(AmbientDbContext.Holder holder, DbContext context, IDbContextTransaction transaction) : IDaoTransaction
         {
-            public Task CommitAsync()
+            public async Task CommitAsync()
             {
-                return transaction.CommitAsync();
+                await holder.Lock.WaitAsync();
+                try
+                {
+                    if (holder.Failure != null)
+                    {
+                        throw new InvalidOperationException(
+                            "A DAO operation failed inside this DaoTransactionScope; the transaction is rolled back instead of committed.",
+                            holder.Failure);
+                    }
+
+                    await transaction.CommitAsync();
+                }
+                finally
+                {
+                    holder.Lock.Release();
+                }
             }
 
             public async ValueTask DisposeAsync()
             {
                 // Wait for an in-flight leased operation before tearing anything down.
-                await holder.Lock.WaitAsync().ConfigureAwait(false);
+                await holder.Lock.WaitAsync();
                 try
                 {
                     holder.Context = null;
-                    await transaction.DisposeAsync().ConfigureAwait(false);
-                    await context.DisposeAsync().ConfigureAwait(false);
+                    await transaction.DisposeAsync();
+                    await context.DisposeAsync();
                 }
                 finally
                 {
