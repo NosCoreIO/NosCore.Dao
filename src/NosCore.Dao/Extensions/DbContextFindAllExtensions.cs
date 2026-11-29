@@ -90,6 +90,11 @@ namespace NosCore.Dao.Extensions
                 return andAlsoExpression;
             }
 
+            if (list.Count == 0)
+            {
+                return dbSet.Where(_ => false);
+            }
+
             var parameter = Expression.Parameter(typeof(T), "e");
             var listOfChecks = list.Select(s => WriteKeyQuery(s, parameter)).ToList();
             Expression? orElseExpression = null;

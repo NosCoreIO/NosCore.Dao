@@ -72,17 +72,70 @@ namespace NosCore.Dao
             _primaryKey = key.Any() ? key : throw new KeyNotFoundException();
         }
 
-        /// <inheritdoc />
-        public async Task<TDto> TryInsertOrUpdateAsync(TDto dto)
+        // A failure is logged with the keys involved and, inside a DaoTransactionScope,
+        // dooms the scope so it cannot commit the operations that did succeed around it.
+        private async Task<T> TryRunAsync<T>(Func<DbContext, Task<T>> operation, T failureResult, string operationName, Func<object?> keys)
         {
             try
             {
+                using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
+                try
+                {
+                    return await operation(lease.Context);
+                }
+                catch (Exception e)
+                {
+                    lease.Fail(e);
+                    throw;
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "{Operation}<{Entity}> failed for key(s) {Keys}", operationName, typeof(TEntity).Name, SafeKeys(keys));
+                return failureResult;
+            }
+        }
+
+        // The keys are read from the same input that just failed, so reading them can fail too.
+        private static object? SafeKeys(Func<object?> keys)
+        {
+            try
+            {
+                return keys();
+            }
+            catch (Exception)
+            {
+                return "<unavailable>";
+            }
+        }
+
+        private object?[] KeyOf(TDto dto)
+        {
+            return _primaryKey.Select(primaryKey => primaryKey.GetValue(dto, null)).ToArray();
+        }
+
+        private static string FormatKeys(IEnumerable<object?[]> keys)
+        {
+            return string.Join(", ", keys.Select(key => key.Length == 1 ? $"{key[0]}" : $"({string.Join(", ", key)})"));
+        }
+
+        // A key made only of CLR defaults (0, Guid.Empty, null) asks the database for one:
+        // several such rows in one batch are distinct inserts, not duplicates.
+        private static bool IsDefaultKey(IEnumerable<object?> keyValues)
+        {
+            return keyValues.All(value => value == null
+                || (value.GetType().IsValueType && value.Equals(Activator.CreateInstance(value.GetType()))));
+        }
+
+        /// <inheritdoc />
+        public Task<TDto> TryInsertOrUpdateAsync(TDto dto)
+        {
+            return TryRunAsync(async context =>
+            {
                 var entity = ToEntity(dto);
-                using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder).ConfigureAwait(false);
-                var context = lease.Context;
                 var dbset = context.Set<TEntity>();
-                var value = _primaryKey.Select(primaryKey => primaryKey.GetValue(dto, null)).ToArray();
-                var entityfound = await (value.Length > 1 ? dbset.FindAsync(value) : dbset.FindAsync(value.First())).ConfigureAwait(false);
+                var value = KeyOf(dto);
+                var entityfound = await (value.Length > 1 ? dbset.FindAsync(value) : dbset.FindAsync(value.First()));
                 if (entityfound != null)
                 {
                     context.Entry(entityfound).CurrentValues.SetValues(entity);
@@ -94,56 +147,69 @@ namespace NosCore.Dao
                     dbset.Add(entity ?? throw new InvalidOperationException());
                 }
 
-                await context.SaveChangesAsync().ConfigureAwait(false);
+                await context.SaveChangesAsync();
                 if (added)
                 {
                     WriteBackKey(entity, dto);
                 }
 
                 return ToDto(entity);
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e, "TryInsertOrUpdateAsync<{Entity}> failed", typeof(TEntity).Name);
-                return default!;
-            }
+            }, default(TDto)!, nameof(TryInsertOrUpdateAsync), () => dto == null ? null : FormatKeys(new[] { KeyOf(dto) }));
         }
 
         /// <inheritdoc />
         public async Task<bool> TryInsertOrUpdateAsync(IEnumerable<TDto> dtos)
         {
+            List<TDto> enumerable;
             try
             {
-                var enumerable = dtos.ToList();
-                using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder).ConfigureAwait(false);
-                var context = lease.Context;
+                enumerable = dtos.ToList();
+            }
+            catch (Exception e)
+            {
+                AmbientDbContext.Fail(e);
+                _logger.LogError(e, "{Operation}<{Entity}> batch failed", nameof(TryInsertOrUpdateAsync), typeof(TEntity).Name);
+                return false;
+            }
 
+            return await TryRunAsync(async context =>
+            {
                 var dbset = context.Set<TEntity>();
-                var entitytoadd = new List<(TDto Dto, TEntity Entity)>();
-
                 var dbkey2 = _primaryKey.Select(key => typeof(TEntity).GetProperty(key.Name)).ToArray();
-                var list = enumerable.Select(dto => (Dto: dto, Entity: ToEntity(dto)));
+                var pairs = enumerable.Select(dto => (Dto: dto, Entity: ToEntity(dto))).ToList();
                 var ids = _primaryKey.Length > 1 ? enumerable.Select(dto => _primaryKey.Select(part => part.GetValue(dto, null))).ToArray() : null;
                 var ids2 = _primaryKey.Length == 1 ? enumerable.Select(dto => (TPk)_primaryKey.First().GetValue(dto, null)!).ToArray() : null;
-                var entityfounds = (_primaryKey.Length > 1 ? dbset.FindAll(dbkey2!, ids!) : dbset.FindAll(dbkey2!, ids2!))
+                var entityfounds = (await (_primaryKey.Length > 1 ? dbset.FindAll(dbkey2!, ids!) : dbset.FindAll(dbkey2!, ids2!))
+                        .ToListAsync())
                     .ToDictionary(s => dbkey2.Select(part => part!.GetValue(s, null)).GetTuple(), x => x);
 
-                foreach (var pair in list)
+                var entitytoadd = new List<(TDto Dto, TEntity Entity)>();
+                var pendingByKey = new Dictionary<ITuple, int>();
+                foreach (var pair in pairs)
                 {
-                    var key = dbkey2.Select(part => part!.GetValue(pair.Entity, null)).GetTuple();
-                    var entityfound = entityfounds.ContainsKey(key) ? entityfounds[key] : null;
-                    if (entityfound != null)
+                    var keyValues = dbkey2.Select(part => part!.GetValue(pair.Entity, null)).ToArray();
+                    var key = keyValues.GetTuple();
+                    if (entityfounds.TryGetValue(key, out var entityfound))
                     {
                         context.Entry(entityfound).CurrentValues.SetValues(pair.Entity);
                         continue;
                     }
 
+                    // The same key twice in one batch: last one wins, as it would with two
+                    // successive single upserts, instead of failing the whole batch.
+                    if (!IsDefaultKey(keyValues) && pendingByKey.TryGetValue(key, out var index))
+                    {
+                        entitytoadd[index] = pair;
+                        continue;
+                    }
+
+                    pendingByKey[key] = entitytoadd.Count;
                     entitytoadd.Add(pair);
                 }
 
                 dbset.AddRange(entitytoadd.Select(pair => pair.Entity));
 
-                await context.SaveChangesAsync().ConfigureAwait(false);
+                await context.SaveChangesAsync();
 
                 foreach (var (dto, entity) in entitytoadd)
                 {
@@ -151,51 +217,49 @@ namespace NosCore.Dao
                 }
 
                 return true;
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e, "TryInsertOrUpdateAsync<{Entity}> batch failed", typeof(TEntity).Name);
-                return false;
-            }
+            }, false, nameof(TryInsertOrUpdateAsync), () => FormatKeys(enumerable.Select(KeyOf)));
         }
 
         /// <inheritdoc />
         public async Task<IEnumerable<TDto>?> TryDeleteAsync(IEnumerable<TPk> dtokeys)
         {
+            TPk[] keys;
             try
             {
-                using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder).ConfigureAwait(false);
-                var context = lease.Context;
-                var dbset = context.Set<TEntity>();
-                var dbkey = _primaryKey.Select(primaryKey => typeof(TEntity).GetProperty(primaryKey.Name)).ToArray();
-                var toDelete = dbset.FindAll(dbkey!, dtokeys.ToArray());
-                var deletedDto = toDelete.ToList().Select(ToDto);
-                dbset.RemoveRange(toDelete);
-                await context.SaveChangesAsync().ConfigureAwait(false);
-                return deletedDto;
+                keys = dtokeys.ToArray();
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "TryDeleteAsync<{Entity}> batch failed", typeof(TEntity).Name);
+                AmbientDbContext.Fail(e);
+                _logger.LogError(e, "{Operation}<{Entity}> batch failed", nameof(TryDeleteAsync), typeof(TEntity).Name);
                 return null;
             }
+
+            return await TryRunAsync<IEnumerable<TDto>?>(async context =>
+            {
+                var dbset = context.Set<TEntity>();
+                var dbkey = _primaryKey.Select(primaryKey => typeof(TEntity).GetProperty(primaryKey.Name)).ToArray();
+                var toDelete = await dbset.FindAll(dbkey!, keys).ToListAsync();
+                var deletedDto = toDelete.Select(ToDto).ToList();
+                dbset.RemoveRange(toDelete);
+                await context.SaveChangesAsync();
+                return deletedDto;
+            }, null, nameof(TryDeleteAsync), () => string.Join(", ", keys));
         }
 
         /// <inheritdoc />
-        public async Task<TDto?> TryDeleteAsync(TPk dtokey)
+        public Task<TDto?> TryDeleteAsync(TPk dtokey)
         {
-            try
+            return TryRunAsync(async context =>
             {
                 TDto? deletedDto = default;
-                using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder).ConfigureAwait(false);
-                var context = lease.Context;
                 var dbset = context.Set<TEntity>();
                 var key = dtokey is ITuple keyArray ? keyArray
                     .GetType()
                     .GetFields()
                     .Select(property => property.GetValue(keyArray))
                     .ToArray() : new object[] { dtokey };
-                var entityfound = await dbset.FindAsync(key).ConfigureAwait(false);
+                var entityfound = await dbset.FindAsync(key);
 
                 if (entityfound != null)
                 {
@@ -203,22 +267,17 @@ namespace NosCore.Dao
                     dbset.Remove(entityfound);
                 }
 
-                await context.SaveChangesAsync().ConfigureAwait(false);
+                await context.SaveChangesAsync();
                 return deletedDto;
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e, "TryDeleteAsync<{Entity}> failed", typeof(TEntity).Name);
-                return default;
-            }
+            }, default, nameof(TryDeleteAsync), () => dtokey);
         }
 
         /// <inheritdoc />
         public async Task<TDto?> FirstOrDefaultAsync(Expression<Func<TDto, bool>> predicate)
         {
-            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder).ConfigureAwait(false);
+            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
             var context = lease.Context;
-            var ent = await context.Set<TEntity>().FirstOrDefaultAsync(predicate.ReplaceParameter<TDto, TEntity>()).ConfigureAwait(false);
+            var ent = await context.Set<TEntity>().FirstOrDefaultAsync(predicate.ReplaceParameter<TDto, TEntity>());
             return ent == null ? default : ToDto(ent);
         }
 
@@ -236,14 +295,8 @@ namespace NosCore.Dao
 
         private List<TEntity> Materialize(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
         {
-            var ambientContext = AmbientDbContext.Current;
-            if (ambientContext != null)
-            {
-                return query(ambientContext.Set<TEntity>()).ToList();
-            }
-
-            using var context = _dbContextBuilder();
-            return query(context.Set<TEntity>()).ToList();
+            using var lease = AmbientDbContext.LeaseSync(_dbContextBuilder);
+            return query(lease.Context.Set<TEntity>()).ToList();
         }
 
         // A row the database keyed on insert is otherwise written again as a new row by the next upsert of the same DTO.
