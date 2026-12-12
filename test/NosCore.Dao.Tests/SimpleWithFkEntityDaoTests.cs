@@ -36,7 +36,7 @@ namespace NosCore.Dao.Tests
             });
             await init.SaveChangesAsync().ConfigureAwait(false);
             _dao =
-                new Dao<SimpleWithFkEntity, SimpleWithFkDto, int>(new Mock<ILogger<Dao<SimpleWithFkEntity, SimpleWithFkDto, int>>>().Object, _dbContextBuilder);
+                new Dao<SimpleWithFkEntity, SimpleWithFkDto, int>(new Mock<ILogger<Dao<SimpleWithFkEntity, SimpleWithFkDto, int>>>().Object, _dbContextBuilder, TestMapper.Instance);
         }
 
         [TestMethod]

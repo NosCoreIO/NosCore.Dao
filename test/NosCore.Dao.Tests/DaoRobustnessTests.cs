@@ -91,13 +91,13 @@ namespace NosCore.Dao.Tests
         private static Dao<SimpleEntity, SimpleDto, int> SimpleDao(DbContextBuilder builder)
         {
             return new Dao<SimpleEntity, SimpleDto, int>(
-                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, builder.CreateContext);
+                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, builder.CreateContext, TestMapper.Instance);
         }
 
         private static Dao<CompositeEntity, CompositeDto, (int, int)> CompositeDao(DbContextBuilder builder)
         {
             return new Dao<CompositeEntity, CompositeDto, (int, int)>(
-                new Mock<ILogger<Dao<CompositeEntity, CompositeDto, (int, int)>>>().Object, builder.CreateContext);
+                new Mock<ILogger<Dao<CompositeEntity, CompositeDto, (int, int)>>>().Object, builder.CreateContext, TestMapper.Instance);
         }
 
         private static bool IsDisposed(DbContext context)

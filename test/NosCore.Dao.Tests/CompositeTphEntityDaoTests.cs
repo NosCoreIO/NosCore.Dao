@@ -27,7 +27,7 @@ namespace NosCore.Dao.Tests
         public void Setup()
         {
             _dbContextBuilder = new DbContextBuilder();
-            _dao = new Dao<CompositeTphBaseEntity, ICompositeTphDto, (int, int)>(new Mock<ILogger<Dao<CompositeTphBaseEntity, ICompositeTphDto, (int, int)>>>().Object, _dbContextBuilder.CreateContext);
+            _dao = new Dao<CompositeTphBaseEntity, ICompositeTphDto, (int, int)>(new Mock<ILogger<Dao<CompositeTphBaseEntity, ICompositeTphDto, (int, int)>>>().Object, _dbContextBuilder.CreateContext, TestMapper.Instance);
         }
 
         [TestMethod]

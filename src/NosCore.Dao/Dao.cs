@@ -13,7 +13,6 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
-using Mapster;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NosCore.Dao.Extensions;
@@ -34,33 +33,19 @@ namespace NosCore.Dao
         private readonly ILogger<Dao<TEntity, TDto, TPk>> _logger;
         private readonly PropertyInfo[] _primaryKey;
         private readonly Func<DbContext> _dbContextBuilder;
-        private readonly ReadOnlyDictionary<Type, Type> _tphEntityToDtoDictionary;
-        private readonly ReadOnlyDictionary<Type, Type> _tphDtoToEntityDictionary;
+        private readonly IDaoMapper<TEntity, TDto> _mapper;
 
         /// <summary>
         /// Initializes a new instance of the Dao class.
         /// </summary>
         /// <param name="logger">The logger instance</param>
         /// <param name="dbContextBuilder">The database context factory</param>
-        public Dao(ILogger<Dao<TEntity, TDto, TPk>> logger, Func<DbContext> dbContextBuilder)
+        /// <param name="mapper">Converts between the entity and its DTO, including every type of a hierarchy</param>
+        public Dao(ILogger<Dao<TEntity, TDto, TPk>> logger, Func<DbContext> dbContextBuilder, IDaoMapper<TEntity, TDto> mapper)
         {
-            // The DTO list is filtered to actual DTO classes (suffix "Dto") — otherwise
-            // downstream subclasses of a DTO (e.g. a runtime wrapper `WearableInstance :
-            // WearableInstanceDto`) also satisfy TrimEnd("Dto") == entity name and can be
-            // picked first, breaking later lookups keyed by the real DTO type.
-            var dtos = InterfaceHelper.GetAllTypesOf<TDto>()
-                .Where(s => s.Name.EndsWith("Dto"))
-                .ToList();
-            _tphEntityToDtoDictionary = new ReadOnlyDictionary<Type, Type>(typeof(TDto).IsInterface ?
-                InterfaceHelper.GetAllTypesOf<TEntity>().ToDictionary(
-                    entity => entity,
-                    entity => dtos.First(s => s.Name.TrimEnd("Dto") == entity.Name.TrimEnd("Entity"))
-                )
-                : new Dictionary<Type, Type> { { typeof(TEntity), typeof(TDto) } });
-
-            _tphDtoToEntityDictionary = new ReadOnlyDictionary<Type, Type>(_tphEntityToDtoDictionary.ToDictionary(s => s.Value, s => s.Key));
             _logger = logger;
             _dbContextBuilder = dbContextBuilder;
+            _mapper = mapper;
             var ambientContext = AmbientDbContext.Current;
             using var ownedContext = ambientContext == null ? _dbContextBuilder() : null;
             var model = (ambientContext ?? ownedContext!).Model;
@@ -308,22 +293,8 @@ namespace NosCore.Dao
             }
         }
 
-        private TDto ToDto(TEntity ent)
-        {
-            var entityType = ent.GetType();
-            var dtoType = _tphEntityToDtoDictionary[entityType];
-            return (TDto)ent.Adapt(entityType, dtoType)!;
-        }
+        private TDto ToDto(TEntity ent) => _mapper.ToDto(ent);
 
-        private TEntity ToEntity(TDto dto)
-        {
-            var dtoType = dto!.GetType();
-            while (!dtoType.Name.EndsWith("Dto"))
-            {
-                dtoType = dtoType.BaseType ?? throw new InvalidOperationException();
-            }
-            var entityType = _tphDtoToEntityDictionary[dtoType];
-            return (TEntity)dto!.Adapt(dtoType, entityType)!;
-        }
+        private TEntity ToEntity(TDto dto) => _mapper.ToEntity(dto);
     }
 }
