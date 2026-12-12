@@ -32,7 +32,7 @@ namespace NosCore.Dao
     {
         private readonly ILogger<Dao<TEntity, TDto, TPk>> _logger;
         private readonly PropertyInfo[] _primaryKey;
-        private readonly PropertyInfo[] _entityKey;
+        private PropertyInfo[]? _entityKey;
         private readonly Func<DbContext> _dbContextBuilder;
         private readonly IDaoMapper<TEntity, TDto> _mapper;
 
@@ -56,7 +56,6 @@ namespace NosCore.Dao
                     .Contains(s.Name) ?? false
                 ).ToArray();
             _primaryKey = key.Any() ? key : throw new KeyNotFoundException();
-            _entityKey = _primaryKey.Select(part => typeof(TEntity).GetProperty(part.Name) ?? throw new KeyNotFoundException(part.Name)).ToArray();
         }
 
         // A failure is logged with the keys involved and, inside a DaoTransactionScope,
@@ -165,15 +164,15 @@ namespace NosCore.Dao
                 var pairs = enumerable.Select(dto => (Dto: dto, Entity: ToEntity(dto))).ToList();
                 var ids = _primaryKey.Length > 1 ? enumerable.Select(dto => _primaryKey.Select(part => part.GetValue(dto, null))).ToArray() : null;
                 var ids2 = _primaryKey.Length == 1 ? enumerable.Select(dto => (TPk)_primaryKey.First().GetValue(dto, null)!).ToArray() : null;
-                var entityfounds = (await (_primaryKey.Length > 1 ? dbset.FindAll(_entityKey, ids!) : dbset.FindAll(_entityKey, ids2!))
+                var entityfounds = (await (_primaryKey.Length > 1 ? dbset.FindAll(EntityKey, ids!) : dbset.FindAll(EntityKey, ids2!))
                         .ToListAsync())
-                    .ToDictionary(s => _entityKey.Select(part => part.GetValue(s, null)).GetTuple(), x => x);
+                    .ToDictionary(s => EntityKey.Select(part => part.GetValue(s, null)).GetTuple(), x => x);
 
                 var entitytoadd = new List<(TDto Dto, TEntity Entity)>();
                 var pendingByKey = new Dictionary<ITuple, int>();
                 foreach (var pair in pairs)
                 {
-                    var keyValues = _entityKey.Select(part => part.GetValue(pair.Entity, null)).ToArray();
+                    var keyValues = EntityKey.Select(part => part.GetValue(pair.Entity, null)).ToArray();
                     var key = keyValues.GetTuple();
                     if (entityfounds.TryGetValue(key, out var entityfound))
                     {
@@ -224,7 +223,7 @@ namespace NosCore.Dao
             return await TryRunAsync<IEnumerable<TDto>?>(async context =>
             {
                 var dbset = context.Set<TEntity>();
-                var toDelete = await dbset.FindAll(_entityKey, keys).ToListAsync();
+                var toDelete = await dbset.FindAll(EntityKey, keys).ToListAsync();
                 var deletedDto = toDelete.Select(ToDto).ToList();
                 dbset.RemoveRange(toDelete);
                 await context.SaveChangesAsync();
@@ -285,13 +284,17 @@ namespace NosCore.Dao
         }
 
         // A row the database keyed on insert is otherwise written again as a new row by the next upsert of the same DTO.
+        // Resolved on first use so a model whose key has no public entity property can still read and delete by id.
+        private PropertyInfo[] EntityKey => _entityKey ??=
+            _primaryKey.Select(part => typeof(TEntity).GetProperty(part.Name) ?? throw new KeyNotFoundException(part.Name)).ToArray();
+
         private void WriteBackKey(TEntity entity, TDto dto)
         {
             for (var i = 0; i < _primaryKey.Length; i++)
             {
                 if (_primaryKey[i].CanWrite)
                 {
-                    _primaryKey[i].SetValue(dto, _entityKey[i].GetValue(entity));
+                    _primaryKey[i].SetValue(dto, EntityKey[i].GetValue(entity));
                 }
             }
         }
