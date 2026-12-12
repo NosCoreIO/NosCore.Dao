@@ -12,8 +12,8 @@
 </p>
 
 A small data-access layer over Entity Framework Core: `IDao<TDto, TPk>` loads, finds, inserts, updates and deletes
-DTOs, and maps them to their entities by name (`Item` and `ItemDto`). It handles simple and composite keys and
-table-per-hierarchy entities.
+DTOs, and converts them to and from their entities through an `IDaoMapper<TEntity, TDto>` you supply. It handles
+simple and composite keys and table-per-hierarchy entities.
 
 ## Install
 
@@ -23,18 +23,46 @@ dotnet add package NosCore.Dao
 
 ## Usage
 
+The mapper can be written by hand or generated, for example with [Mapperly](https://mapperly.riok.app/). For a
+table-per-hierarchy entity it maps the base entity to the DTO interface and picks the concrete type itself:
+
 ```csharp
+[Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Source)]
+public partial class EntityMapper :
+    IDaoMapper<Item, ItemDto>,
+    IDaoMapper<CompositeEntity, CompositeDto>,
+    IDaoMapper<TphBaseEntity, ITphBaseDto>
+{
+    public partial ItemDto ToDto(Item entity);
+    public partial Item ToEntity(ItemDto dto);
+
+    public partial CompositeDto ToDto(CompositeEntity entity);
+    public partial CompositeEntity ToEntity(CompositeDto dto);
+
+    [MapDerivedType<Tph1Entity, Tph1Dto>]
+    [MapDerivedType<Tph2Entity, Tph2Dto>]
+    public partial ITphBaseDto ToDto(TphBaseEntity entity);
+
+    [MapDerivedType<Tph1Dto, Tph1Entity>]
+    [MapDerivedType<Tph2Dto, Tph2Entity>]
+    public partial TphBaseEntity ToEntity(ITphBaseDto dto);
+}
+```
+
+```csharp
+var mapper = new EntityMapper();
+
 // Simple key
 var items = new Dao<Item, ItemDto, int>(
-    loggerFactory.CreateLogger<Dao<Item, ItemDto, int>>(), dbContextBuilder);
+    loggerFactory.CreateLogger<Dao<Item, ItemDto, int>>(), dbContextBuilder, mapper);
 
 // Composite key
 var links = new Dao<CompositeEntity, CompositeDto, (int, int)>(
-    loggerFactory.CreateLogger<Dao<CompositeEntity, CompositeDto, (int, int)>>(), dbContextBuilder);
+    loggerFactory.CreateLogger<Dao<CompositeEntity, CompositeDto, (int, int)>>(), dbContextBuilder, mapper);
 
 // Table per hierarchy
 var instances = new Dao<TphBaseEntity, ITphBaseDto, int>(
-    loggerFactory.CreateLogger<Dao<TphBaseEntity, ITphBaseDto, int>>(), dbContextBuilder);
+    loggerFactory.CreateLogger<Dao<TphBaseEntity, ITphBaseDto, int>>(), dbContextBuilder, mapper);
 
 var item = await items.FirstOrDefaultAsync(i => i.Id == id);
 if (item != null)

@@ -35,7 +35,7 @@ namespace NosCore.Dao.Tests
                     var context = builder.CreateContext();
                     _created.Add(context);
                     return context;
-                });
+                }, TestMapper.Instance);
         }
 
         [TestMethod]

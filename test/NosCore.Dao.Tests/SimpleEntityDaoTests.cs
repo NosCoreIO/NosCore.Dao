@@ -27,7 +27,7 @@ namespace NosCore.Dao.Tests
         {
             _dbContextBuilder = new DbContextBuilder();
             _dao =
-                new Dao<SimpleEntity, SimpleDto, int>(new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, _dbContextBuilder.CreateContext);
+                new Dao<SimpleEntity, SimpleDto, int>(new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, _dbContextBuilder.CreateContext, TestMapper.Instance);
         }
 
         [TestMethod]

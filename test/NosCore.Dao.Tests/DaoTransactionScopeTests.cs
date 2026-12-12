@@ -27,7 +27,7 @@ namespace NosCore.Dao.Tests
         {
             _dbContextBuilder = new DbContextBuilder();
             _dao = new Dao<SimpleEntity, SimpleDto, int>(
-                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, _dbContextBuilder.CreateContext);
+                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, _dbContextBuilder.CreateContext, TestMapper.Instance);
             _scope = new DaoTransactionScope(_dbContextBuilder.CreateContext);
         }
 
@@ -123,7 +123,7 @@ namespace NosCore.Dao.Tests
         {
             var second = new DbContextBuilder();
             var secondDao = new Dao<SimpleEntity, SimpleDto, int>(
-                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, second.CreateContext);
+                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, second.CreateContext, TestMapper.Instance);
 
             async Task RolledBackFlow()
             {
