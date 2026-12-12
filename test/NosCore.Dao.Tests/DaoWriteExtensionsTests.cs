@@ -18,6 +18,12 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task ARowTypedAsNeverNullIsReturned()
+        {
+            Assert.AreEqual("row", await Task.FromResult("row").OrThrowAsync());
+        }
+
+        [TestMethod]
         public async Task AMissingRowThrows()
         {
             await Assert.ThrowsExactlyAsync<DaoWriteFailedException>(() => Task.FromResult<string?>(null).OrThrowAsync());

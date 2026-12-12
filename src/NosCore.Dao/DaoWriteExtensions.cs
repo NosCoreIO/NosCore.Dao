@@ -15,8 +15,11 @@ namespace NosCore.Dao
     /// </summary>
     public static class DaoWriteExtensions
     {
-        /// <summary>Returns the written row, or throws when the write returned <c>null</c>.</summary>
-        public static async Task<T> OrThrowAsync<T>(this Task<T?> write) where T : class =>
+        /// <summary>
+        /// Returns the written row, or throws when the write returned <c>null</c>. Unconstrained so it also takes
+        /// the <c>Task&lt;TDto&gt;</c> of a single upsert, which is <c>null</c> on failure.
+        /// </summary>
+        public static async Task<T> OrThrowAsync<T>(this Task<T> write) =>
             await write ?? throw new DaoWriteFailedException();
 
         /// <summary>Throws when the write returned <c>false</c>.</summary>
