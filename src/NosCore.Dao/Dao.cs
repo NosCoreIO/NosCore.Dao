@@ -50,12 +50,24 @@ namespace NosCore.Dao
             var ambientContext = AmbientDbContext.Current;
             using var ownedContext = ambientContext == null ? _dbContextBuilder() : null;
             var model = (ambientContext ?? ownedContext!).Model;
-            var key = typeof(TDto).GetProperties()
-                .Where(s => model.FindEntityType(typeof(TEntity))?
-                    .FindPrimaryKey()?.Properties.Select(x => x.Name)
-                    .Contains(s.Name) ?? false
-                ).ToArray();
+            var entityKey = model.FindEntityType(typeof(TEntity))?.FindPrimaryKey()?.Properties
+                .ToDictionary(x => x.Name, x => x.ClrType) ?? new Dictionary<string, Type>();
+            var key = typeof(TDto).GetProperties().Where(s => entityKey.ContainsKey(s.Name)).ToArray();
             _primaryKey = key.Any() ? key : throw new KeyNotFoundException();
+            // Only a key the entity exposes is matched and written back, so only that one has to agree.
+            var mismatch = key.FirstOrDefault(part => typeof(TEntity).GetProperty(part.Name) != null
+                && !SameKeyType(part.PropertyType, entityKey[part.Name]));
+            if (mismatch != null)
+            {
+                throw new InvalidOperationException(
+                    $"{typeof(TDto).Name}.{mismatch.Name} is {mismatch.PropertyType} but {typeof(TEntity).Name} keys it as {entityKey[mismatch.Name]}; a DTO must declare its key with its entity's key type.");
+            }
+        }
+
+        // Keys are compared and written back as they are, never converted.
+        private static bool SameKeyType(Type dtoType, Type entityType)
+        {
+            return (Nullable.GetUnderlyingType(dtoType) ?? dtoType) == (Nullable.GetUnderlyingType(entityType) ?? entityType);
         }
 
         // A failure is logged with the keys involved and, inside a DaoTransactionScope,
