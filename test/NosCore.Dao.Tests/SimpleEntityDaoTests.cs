@@ -238,6 +238,23 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task AWhereClauseCanUseCapturedValues()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>()
+                .AddRangeAsync(new SimpleEntity { Key = 8, Value = "thisisatest" }, new SimpleEntity { Key = 9, Value = "test" });
+            await otherContext.SaveChangesAsync();
+            var key = 9;
+            var wanted = new SimpleDto { Key = 8, Value = "thisisatest" };
+
+            var byLocal = _dao.Where(s => s.Key == key).ToList();
+            var byMember = await _dao.FirstOrDefaultAsync(s => s.Value == wanted.Value);
+
+            Assert.AreEqual(9, byLocal.Single().Key);
+            Assert.AreEqual(8, byMember?.Key);
+        }
+
+        [TestMethod]
         public async Task FirstOrDefaultReturnObject()
         {
             var otherContext = _dbContextBuilder.CreateContext();
