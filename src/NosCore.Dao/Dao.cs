@@ -54,11 +54,13 @@ namespace NosCore.Dao
                 .ToDictionary(x => x.Name, x => x.ClrType) ?? new Dictionary<string, Type>();
             var key = typeof(TDto).GetProperties().Where(s => entityKey.ContainsKey(s.Name)).ToArray();
             _primaryKey = key.Any() ? key : throw new KeyNotFoundException();
-            var mismatch = key.FirstOrDefault(part => !SameKeyType(part.PropertyType, entityKey[part.Name]));
+            // Only a key the entity exposes is matched and written back, so only that one has to agree.
+            var mismatch = key.FirstOrDefault(part => typeof(TEntity).GetProperty(part.Name) != null
+                && !SameKeyType(part.PropertyType, entityKey[part.Name]));
             if (mismatch != null)
             {
                 throw new InvalidOperationException(
-                    $"{typeof(TDto).Name}.{mismatch.Name} is {mismatch.PropertyType.Name} but {typeof(TEntity).Name} keys it as {entityKey[mismatch.Name].Name}; a DTO must declare its key with its entity's key type.");
+                    $"{typeof(TDto).Name}.{mismatch.Name} is {mismatch.PropertyType} but {typeof(TEntity).Name} keys it as {entityKey[mismatch.Name]}; a DTO must declare its key with its entity's key type.");
             }
         }
 
