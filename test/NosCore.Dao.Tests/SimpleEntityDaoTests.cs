@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
+using NosCore.Dao.Interfaces;
 using NosCore.Dao.Tests.Database;
 using NosCore.Dao.Tests.Database.Entities.SimpleEntities;
 using NosCore.Dao.Tests.TestsModels.SimpleModels;
@@ -261,6 +262,33 @@ namespace NosCore.Dao.Tests
 
             var dto = await _dao.FirstOrDefaultAsync(s => s.Key == 10).ConfigureAwait(false);
             Assert.IsNull(dto);
+        }
+    
+
+        public sealed class LongKeyDto
+        {
+            public long Key { get; set; }
+        }
+
+        public sealed class NullableKeyDto
+        {
+            public int? Key { get; set; }
+        }
+
+        [TestMethod]
+        public void ADtoKeyedWithAnotherTypeThanItsEntityIsRefused()
+        {
+            var exception = Assert.ThrowsExactly<System.InvalidOperationException>(() =>
+                new Dao<SimpleEntity, LongKeyDto, long>(new Mock<ILogger<Dao<SimpleEntity, LongKeyDto, long>>>().Object,
+                    _dbContextBuilder.CreateContext, new Mock<IDaoMapper<SimpleEntity, LongKeyDto>>().Object));
+            Assert.Contains(nameof(LongKeyDto.Key), exception.Message);
+        }
+
+        [TestMethod]
+        public void ANullableDtoKeyOfTheEntitysKeyTypeIsAccepted()
+        {
+            _ = new Dao<SimpleEntity, NullableKeyDto, int>(new Mock<ILogger<Dao<SimpleEntity, NullableKeyDto, int>>>().Object,
+                _dbContextBuilder.CreateContext, new Mock<IDaoMapper<SimpleEntity, NullableKeyDto>>().Object);
         }
     }
 }
