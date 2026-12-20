@@ -38,6 +38,7 @@ namespace NosCore.Dao
         private PropertyInfo[]? _entityKey;
         private readonly Func<DbContext> _dbContextBuilder;
         private readonly IDaoMapper<TEntity, TDto> _mapper;
+        private readonly DaoQueryProvider<TEntity, TDto> _query;
 
         /// <summary>
         /// Initializes a new instance of the Dao class.
@@ -52,6 +53,7 @@ namespace NosCore.Dao
             _logLanguage = logLanguage;
             _dbContextBuilder = dbContextBuilder;
             _mapper = mapper;
+            _query = new DaoQueryProvider<TEntity, TDto>(dbContextBuilder, ToDto);
             var ambientContext = AmbientDbContext.Current;
             using var ownedContext = ambientContext == null ? _dbContextBuilder() : null;
             var model = (ambientContext ?? ownedContext ?? throw new InvalidOperationException()).Model;
@@ -295,10 +297,9 @@ namespace NosCore.Dao
         }
 
         /// <inheritdoc />
-        public Task<List<TDto>> WhereAsync(Expression<Func<TDto, bool>> predicate)
+        public IQueryable<TDto> Where(Expression<Func<TDto, bool>> predicate)
         {
-            var entityPredicate = predicate.ReplaceParameter<TDto, TEntity>();
-            return MaterializeAsync(entities => entities.Where(entityPredicate));
+            return _query.Root.Where(predicate);
         }
 
         private List<TEntity> Materialize(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)

@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
 
@@ -74,10 +75,12 @@ namespace NosCore.Dao.Interfaces
         Task<List<TDto>> LoadAllAsync();
 
         /// <summary>
-        /// Loads the entities matching a predicate without blocking the calling thread.
+        /// Starts a query over the DTOs matching a predicate. Further operators (OrderBy, Take, Select,
+        /// Count...) are translated to SQL with it; run it with an async operator such as ToListAsync
+        /// or FirstOrDefaultAsync, since it never reads the database synchronously.
         /// </summary>
         /// <param name="predicate">The filter expression, translated to SQL</param>
-        /// <returns>The matching DTOs</returns>
-        Task<List<TDto>> WhereAsync(Expression<Func<TDto, bool>> predicate);
+        /// <returns>The query</returns>
+        IQueryable<TDto> Where(Expression<Func<TDto, bool>> predicate);
     }
 }

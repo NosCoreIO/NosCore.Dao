@@ -7,6 +7,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
 using NosCore.Dao.Tests.Database;
@@ -255,7 +256,7 @@ namespace NosCore.Dao.Tests
             otherContext.Set<TphBaseEntity>().Add(new Tph2Entity() { Key = 9, Value = "test", SpecificPropertyTph2 = 2 });
             await otherContext.SaveChangesAsync().ConfigureAwait(false);
 
-            var loadAll = await _dao.WhereAsync(s=>s.Key == 7 || s.Key == 8);
+            var loadAll = await _dao.Where(s=>s.Key == 7 || s.Key == 8).ToListAsync();
             Assert.HasCount(2, loadAll);
             Assert.AreEqual(7, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);
