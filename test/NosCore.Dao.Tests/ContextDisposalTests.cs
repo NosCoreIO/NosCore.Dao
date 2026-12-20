@@ -45,7 +45,7 @@ namespace NosCore.Dao.Tests
             await _dao.TryInsertOrUpdateAsync(new[] { new SimpleDto { Key = 2, Value = "b" } });
             await _dao.FirstOrDefaultAsync(s => s.Key == 1);
             Assert.HasCount(2, _dao.LoadAll().ToList());
-            Assert.HasCount(1, _dao.Where(s => s.Key == 2).ToList());
+            Assert.HasCount(1, await _dao.Where(s => s.Key == 2).ToListAsync());
             await _dao.TryDeleteAsync(1);
             await _dao.TryDeleteAsync(new[] { 2 });
 

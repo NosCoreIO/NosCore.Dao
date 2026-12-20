@@ -43,7 +43,7 @@ namespace NosCore.Dao
         // Child tasks spawned inside a scope inherit the holder, and EF contexts do not
         // support concurrent use - the lease serializes them. Taken per operation, so
         // sequential awaits pay one uncontended wait each.
-        public static async Task<Lease> LeaseAsync(Func<DbContext> fallback)
+        public static async Task<Lease> LeaseAsync(Func<DbContext> fallback, CancellationToken cancellationToken = default)
         {
             var holder = Slot.Value;
             if (holder?.Context == null)
@@ -51,7 +51,7 @@ namespace NosCore.Dao
                 return new Lease(fallback(), null);
             }
 
-            await holder.Lock.WaitAsync();
+            await holder.Lock.WaitAsync(cancellationToken);
             return Acquired(holder, fallback);
         }
 
@@ -65,7 +65,7 @@ namespace NosCore.Dao
             }
         }
 
-        // For the sync query methods, which materialize their results before returning
+        // For LoadAll, which materializes its results before returning
         // and can therefore hold the lease for the whole query.
         public static Lease LeaseSync(Func<DbContext> fallback)
         {

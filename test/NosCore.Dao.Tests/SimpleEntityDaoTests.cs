@@ -4,9 +4,11 @@
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
 // -----------------------------------
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
 using NosCore.Dao.Interfaces;
@@ -94,6 +96,20 @@ namespace NosCore.Dao.Tests
             Assert.AreEqual("blabla", loadAll.First().Value);
             Assert.AreEqual(9, loadAll.Skip(1).First().Key);
             Assert.AreEqual("test", loadAll.Skip(1).First().Value);
+        }
+
+        [TestMethod]
+        public async Task CanLoadAllAsync()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>()
+                .AddRangeAsync(new SimpleEntity { Key = 8, Value = "thisisatest" }, new SimpleEntity { Key = 9, Value = "test" });
+            await otherContext.SaveChangesAsync();
+
+            var loadAll = await _dao.LoadAllAsync();
+
+            CollectionAssert.AreEquivalent(new[] { 8, 9 }, loadAll.Select(dto => dto.Key).ToArray());
+            Assert.AreEqual("test", loadAll.Single(dto => dto.Key == 9).Value);
         }
 
         [TestMethod]
@@ -232,10 +248,66 @@ namespace NosCore.Dao.Tests
                 .AddRangeAsync(new SimpleEntity { Key = 8, Value = "thisisatest" }, new SimpleEntity { Key = 9, Value = "test" }).ConfigureAwait(false);
             await otherContext.SaveChangesAsync().ConfigureAwait(false);
 
-            var loadAll = _dao.Where(s => s.Key == 9).ToList();
+            var loadAll = await _dao.Where(s => s.Key == 9).ToListAsync();
             Assert.HasCount(1, loadAll);
             Assert.AreEqual(9, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);
+        }
+
+        [TestMethod]
+        public async Task AQueryComposesOrderingPagingAndProjectionInTheDatabase()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>().AddRangeAsync(
+                new SimpleEntity { Key = 7, Value = "b" }, new SimpleEntity { Key = 8, Value = "c" },
+                new SimpleEntity { Key = 9, Value = "a" });
+            await otherContext.SaveChangesAsync();
+
+            var topTwo = await _dao.Where(s => s.Key > 6).OrderByDescending(s => s.Value).Take(2).ToListAsync();
+            var keys = await _dao.Where(s => s.Key > 6).OrderBy(s => s.Key).Select(s => s.Key).ToListAsync();
+
+            CollectionAssert.AreEqual(new[] { "c", "b" }, topTwo.Select(s => s.Value).ToArray());
+            CollectionAssert.AreEqual(new[] { 7, 8, 9 }, keys);
+        }
+
+        [TestMethod]
+        public async Task AQueryRunsScalarAndSingleRowOperators()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>().AddRangeAsync(
+                new SimpleEntity { Key = 8, Value = "thisisatest" }, new SimpleEntity { Key = 9, Value = "test" });
+            await otherContext.SaveChangesAsync();
+
+            Assert.AreEqual(2, await _dao.Where(s => s.Key > 7).CountAsync());
+            Assert.IsTrue(await _dao.Where(s => s.Value == "test").AnyAsync());
+            Assert.AreEqual(9, (await _dao.Where(s => s.Key > 7).OrderBy(s => s.Value).FirstOrDefaultAsync())?.Key);
+            Assert.IsNull(await _dao.Where(s => s.Key > 100).FirstOrDefaultAsync());
+            Assert.AreEqual(17, await _dao.Where(s => s.Key > 7).SumAsync(s => s.Key));
+        }
+
+        [TestMethod]
+        public async Task AProjectionKeepsTheTypeItBuildsAndAnUpcastRowIsStillADto()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>().AddRangeAsync(
+                new SimpleEntity { Key = 8, Value = "a" }, new SimpleEntity { Key = 9, Value = "b" });
+            await otherContext.SaveChangesAsync();
+
+            var built = await _dao.Where(s => s.Key > 7).OrderBy(s => s.Key)
+                .Select(s => new SimpleDto { Key = s.Key, Value = s.Value + "!" }).ToListAsync();
+            var upcast = await _dao.Where(s => s.Key > 7).Cast<object>().ToListAsync();
+            var first = await _dao.Where(s => s.Key > 7).OrderBy(s => s.Key).Cast<object>().FirstOrDefaultAsync();
+
+            CollectionAssert.AreEqual(new[] { "a!", "b!" }, built.Select(s => s.Value).ToArray());
+            Assert.IsTrue(upcast.All(row => row is SimpleDto));
+            Assert.AreEqual(8, (first as SimpleDto)?.Key);
+        }
+
+        [TestMethod]
+        public void AQueryIsNeverReadSynchronously()
+        {
+            Assert.ThrowsExactly<NotSupportedException>(() => _dao.Where(s => s.Key > 7).ToList());
+            Assert.ThrowsExactly<NotSupportedException>(() => _dao.Where(s => s.Key > 7).Count());
         }
 
         [TestMethod]
@@ -248,7 +320,7 @@ namespace NosCore.Dao.Tests
             var key = 9;
             var wanted = new SimpleDto { Key = 8, Value = "thisisatest" };
 
-            var byLocal = _dao.Where(s => s.Key == key).ToList();
+            var byLocal = await _dao.Where(s => s.Key == key).ToListAsync();
             var byMember = await _dao.FirstOrDefaultAsync(s => s.Value == wanted.Value);
 
             Assert.AreEqual(9, byLocal.Single().Key);

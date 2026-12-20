@@ -38,6 +38,7 @@ namespace NosCore.Dao
         private PropertyInfo[]? _entityKey;
         private readonly Func<DbContext> _dbContextBuilder;
         private readonly IDaoMapper<TEntity, TDto> _mapper;
+        private readonly DaoQueryProvider<TEntity, TDto> _query;
 
         /// <summary>
         /// Initializes a new instance of the Dao class.
@@ -52,6 +53,7 @@ namespace NosCore.Dao
             _logLanguage = logLanguage;
             _dbContextBuilder = dbContextBuilder;
             _mapper = mapper;
+            _query = new DaoQueryProvider<TEntity, TDto>(dbContextBuilder, ToDto);
             var ambientContext = AmbientDbContext.Current;
             using var ownedContext = ambientContext == null ? _dbContextBuilder() : null;
             var model = (ambientContext ?? ownedContext ?? throw new InvalidOperationException()).Model;
@@ -289,15 +291,34 @@ namespace NosCore.Dao
         }
 
         /// <inheritdoc />
-        public IEnumerable<TDto> Where(Expression<Func<TDto, bool>> predicate)
+        public Task<List<TDto>> LoadAllAsync()
         {
-            return Materialize(entities => entities.Where(predicate.ReplaceParameter<TDto, TEntity>())).Select(ToDto);
+            return MaterializeAsync(entities => entities);
+        }
+
+        /// <inheritdoc />
+        public IQueryable<TDto> Where(Expression<Func<TDto, bool>> predicate)
+        {
+            return _query.Root.Where(predicate);
         }
 
         private List<TEntity> Materialize(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
         {
             using var lease = AmbientDbContext.LeaseSync(_dbContextBuilder);
             return query(lease.Context.Set<TEntity>()).ToList();
+        }
+
+        // The lease is held until the rows are read, so a scope's context is never queried
+        // while another operation is using it, and released before mapping so a mapper may query too.
+        private async Task<List<TDto>> MaterializeAsync(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
+        {
+            List<TEntity> entities;
+            using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
+            {
+                entities = await query(lease.Context.Set<TEntity>()).ToListAsync();
+            }
+
+            return entities.ConvertAll(ToDto);
         }
 
         // A row the database keyed on insert is otherwise written again as a new row by the next upsert of the same DTO.
