@@ -32,7 +32,7 @@ namespace NosCore.Dao.Extensions
             var typeArgs = enumerable.Select(_ => typeof(T)).ToArray();
             var specificType = genericType.MakeGenericType(typeArgs);
             var constructorArguments = enumerable.Cast<object>().ToArray();
-            return (ITuple)Activator.CreateInstance(specificType, constructorArguments)!;
+            return (ITuple)(Activator.CreateInstance(specificType, constructorArguments) ?? throw new InvalidOperationException());
         }
 
         /// <summary>
@@ -66,28 +66,15 @@ namespace NosCore.Dao.Extensions
         private static IQueryable<T> FindAllComposite<T, TKey>(this DbSet<T> dbSet, PropertyInfo[] keyProperty, List<TKey> list)
             where T : class
         {
-            Expression? WriteKeyQuery(object? key, Expression entity)
+            Expression WriteKeyQuery(object? key, Expression entity)
             {
-                List<Expression> propertiesEqualityExpression;
-                if (key is IEnumerable<object> enumerable)
-                {
-                    propertiesEqualityExpression = enumerable.Select((t, i) => Expression.Equal(Expression.Constant(t), Expression.Property(entity, keyProperty[i].Name))).ToList<Expression>();
-                }
-                else
-                {
-                    propertiesEqualityExpression = key!.GetType().GetFields().OrderBy(field => field.MetadataToken)
-                        .Select((t, i) => Expression.Equal(
-                            Expression.Constant(t.GetValue(key)),
-                            Expression.Property(entity, keyProperty[i].Name))).ToList<Expression>();
-                }
-
-                Expression? andAlsoExpression = null;
-                for (int i = 0; i < propertiesEqualityExpression.Count; i++)
-                {
-                    andAlsoExpression = i == 0 ? propertiesEqualityExpression.ElementAt(0) : Expression.AndAlso(andAlsoExpression!, propertiesEqualityExpression.ElementAt(i));
-                }
-
-                return andAlsoExpression;
+                var values = key is IEnumerable<object> enumerable
+                    ? enumerable
+                    : (key ?? throw new InvalidOperationException()).GetType().GetFields().OrderBy(field => field.MetadataToken)
+                        .Select(field => field.GetValue(key));
+                return values
+                    .Select((value, i) => (Expression)Expression.Equal(Expression.Constant(value), Expression.Property(entity, keyProperty[i].Name)))
+                    .Aggregate((left, right) => Expression.AndAlso(left, right));
             }
 
             if (list.Count == 0)
@@ -96,14 +83,8 @@ namespace NosCore.Dao.Extensions
             }
 
             var parameter = Expression.Parameter(typeof(T), "e");
-            var listOfChecks = list.Select(s => WriteKeyQuery(s, parameter)).ToList();
-            Expression? orElseExpression = null;
-            for (var i = 0; i < listOfChecks.Count; i++)
-            {
-                orElseExpression = i == 0 ? listOfChecks.ElementAt(0) : Expression.OrElse(orElseExpression!, listOfChecks.ElementAt(i)!);
-            }
-
-            var lambda = Expression.Lambda<Func<T, bool>>(orElseExpression!, parameter);
+            var lambda = Expression.Lambda<Func<T, bool>>(
+                list.Select(s => WriteKeyQuery(s, parameter)).Aggregate((left, right) => Expression.OrElse(left, right)), parameter);
             return dbSet.Where(lambda);
         }
     }

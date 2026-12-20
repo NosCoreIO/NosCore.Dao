@@ -17,6 +17,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NosCore.Dao.Extensions;
 using NosCore.Dao.Interfaces;
+using NosCore.Dao.Resource;
+using NosCore.Shared.I18N;
 
 namespace NosCore.Dao
 {
@@ -31,6 +33,7 @@ namespace NosCore.Dao
     where TPk : struct
     {
         private readonly ILogger<Dao<TEntity, TDto, TPk>> _logger;
+        private readonly ILogLanguageLocalizer<LogLanguageKey> _logLanguage;
         private readonly PropertyInfo[] _primaryKey;
         private PropertyInfo[]? _entityKey;
         private readonly Func<DbContext> _dbContextBuilder;
@@ -40,16 +43,18 @@ namespace NosCore.Dao
         /// Initializes a new instance of the Dao class.
         /// </summary>
         /// <param name="logger">The logger instance</param>
+        /// <param name="logLanguage">The localizer for this library's log messages</param>
         /// <param name="dbContextBuilder">The database context factory</param>
         /// <param name="mapper">Converts between the entity and its DTO, including every type of a hierarchy</param>
-        public Dao(ILogger<Dao<TEntity, TDto, TPk>> logger, Func<DbContext> dbContextBuilder, IDaoMapper<TEntity, TDto> mapper)
+        public Dao(ILogger<Dao<TEntity, TDto, TPk>> logger, ILogLanguageLocalizer<LogLanguageKey> logLanguage, Func<DbContext> dbContextBuilder, IDaoMapper<TEntity, TDto> mapper)
         {
             _logger = logger;
+            _logLanguage = logLanguage;
             _dbContextBuilder = dbContextBuilder;
             _mapper = mapper;
             var ambientContext = AmbientDbContext.Current;
             using var ownedContext = ambientContext == null ? _dbContextBuilder() : null;
-            var model = (ambientContext ?? ownedContext!).Model;
+            var model = (ambientContext ?? ownedContext ?? throw new InvalidOperationException()).Model;
             var entityKey = model.FindEntityType(typeof(TEntity))?.FindPrimaryKey()?.Properties
                 .ToDictionary(x => x.Name, x => x.ClrType) ?? new Dictionary<string, Type>();
             var key = typeof(TDto).GetProperties().Where(s => entityKey.ContainsKey(s.Name)).ToArray();
@@ -89,7 +94,7 @@ namespace NosCore.Dao
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "{Operation}<{Entity}> failed for key(s) {Keys}", operationName, typeof(TEntity).Name, SafeKeys(keys));
+                _logger.LogError(e, _logLanguage[LogLanguageKey.OPERATION_FAILED], operationName, typeof(TEntity).Name, SafeKeys(keys));
                 return failureResult;
             }
         }
@@ -126,9 +131,9 @@ namespace NosCore.Dao
         }
 
         /// <inheritdoc />
-        public Task<TDto> TryInsertOrUpdateAsync(TDto dto)
+        public Task<TDto?> TryInsertOrUpdateAsync(TDto dto)
         {
-            return TryRunAsync(async context =>
+            return TryRunAsync<TDto?>(async context =>
             {
                 var entity = ToEntity(dto);
                 var dbset = context.Set<TEntity>();
@@ -152,7 +157,7 @@ namespace NosCore.Dao
                 }
 
                 return ToDto(entity);
-            }, default(TDto)!, nameof(TryInsertOrUpdateAsync), () => dto == null ? null : FormatKeys(new[] { KeyOf(dto) }));
+            }, default, nameof(TryInsertOrUpdateAsync), () => dto == null ? null : FormatKeys(new[] { KeyOf(dto) }));
         }
 
         /// <inheritdoc />
@@ -166,7 +171,7 @@ namespace NosCore.Dao
             catch (Exception e)
             {
                 AmbientDbContext.Fail(e);
-                _logger.LogError(e, "{Operation}<{Entity}> batch failed", nameof(TryInsertOrUpdateAsync), typeof(TEntity).Name);
+                _logger.LogError(e, _logLanguage[LogLanguageKey.BATCH_FAILED], nameof(TryInsertOrUpdateAsync), typeof(TEntity).Name);
                 return false;
             }
 
@@ -174,10 +179,10 @@ namespace NosCore.Dao
             {
                 var dbset = context.Set<TEntity>();
                 var pairs = enumerable.Select(dto => (Dto: dto, Entity: ToEntity(dto))).ToList();
-                var ids = _primaryKey.Length > 1 ? enumerable.Select(dto => _primaryKey.Select(part => part.GetValue(dto, null))).ToArray() : null;
-                var ids2 = _primaryKey.Length == 1 ? enumerable.Select(dto => (TPk)_primaryKey.First().GetValue(dto, null)!).ToArray() : null;
-                var entityfounds = (await (_primaryKey.Length > 1 ? dbset.FindAll(EntityKey, ids!) : dbset.FindAll(EntityKey, ids2!))
-                        .ToListAsync())
+                var existing = _primaryKey.Length > 1
+                    ? dbset.FindAll(EntityKey, enumerable.Select(dto => _primaryKey.Select(part => part.GetValue(dto, null))).ToArray())
+                    : dbset.FindAll(EntityKey, enumerable.Select(dto => _primaryKey[0].GetValue(dto, null) is TPk pk ? pk : throw new InvalidOperationException()).ToArray());
+                var entityfounds = (await existing.ToListAsync())
                     .ToDictionary(s => EntityKey.Select(part => part.GetValue(s, null)).GetTuple(), x => x);
 
                 var entitytoadd = new List<(TDto Dto, TEntity Entity)>();
@@ -228,7 +233,7 @@ namespace NosCore.Dao
             catch (Exception e)
             {
                 AmbientDbContext.Fail(e);
-                _logger.LogError(e, "{Operation}<{Entity}> batch failed", nameof(TryDeleteAsync), typeof(TEntity).Name);
+                _logger.LogError(e, _logLanguage[LogLanguageKey.BATCH_FAILED], nameof(TryDeleteAsync), typeof(TEntity).Name);
                 return null;
             }
 

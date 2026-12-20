@@ -27,7 +27,7 @@ namespace NosCore.Dao.Tests
         {
             _dbContextBuilder = new DbContextBuilder();
             _dao =
-                new Dao<SimpleEntity, SimpleDto, int>(new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, _dbContextBuilder.CreateContext, TestMapper.Instance);
+                new Dao<SimpleEntity, SimpleDto, int>(new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, TestLogLanguage.Instance, _dbContextBuilder.CreateContext, TestMapper.Instance);
         }
 
         [TestMethod]
@@ -105,6 +105,7 @@ namespace NosCore.Dao.Tests
             Assert.AreEqual(1, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);
 
+            Assert.IsNotNull(result);
             Assert.AreEqual(1, result.Key);
             Assert.AreEqual("test", result.Value);
         }

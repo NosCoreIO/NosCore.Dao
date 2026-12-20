@@ -51,24 +51,27 @@ public partial class EntityMapper :
 
 ```csharp
 var mapper = new EntityMapper();
+// Registered for you by NosCore.Shared's AddI18NLogs; resolve it from the container.
+var logLanguage = services.GetRequiredService<ILogLanguageLocalizer<NosCore.Dao.Resource.LogLanguageKey>>();
 
 // Simple key
 var items = new Dao<Item, ItemDto, int>(
-    loggerFactory.CreateLogger<Dao<Item, ItemDto, int>>(), dbContextBuilder, mapper);
+    loggerFactory.CreateLogger<Dao<Item, ItemDto, int>>(), logLanguage, dbContextBuilder, mapper);
 
 // Composite key
 var links = new Dao<CompositeEntity, CompositeDto, (int, int)>(
-    loggerFactory.CreateLogger<Dao<CompositeEntity, CompositeDto, (int, int)>>(), dbContextBuilder, mapper);
+    loggerFactory.CreateLogger<Dao<CompositeEntity, CompositeDto, (int, int)>>(), logLanguage, dbContextBuilder, mapper);
 
 // Table per hierarchy
 var instances = new Dao<TphBaseEntity, ITphBaseDto, int>(
-    loggerFactory.CreateLogger<Dao<TphBaseEntity, ITphBaseDto, int>>(), dbContextBuilder, mapper);
+    loggerFactory.CreateLogger<Dao<TphBaseEntity, ITphBaseDto, int>>(), logLanguage, dbContextBuilder, mapper);
 
 var item = await items.FirstOrDefaultAsync(i => i.Id == id);
 if (item != null)
 {
     item.Name = "Renamed";
-    await items.TryInsertOrUpdateAsync(item);
+    // null when the write failed; the DAO has already logged why.
+    var saved = await items.TryInsertOrUpdateAsync(item);
 }
 ```
 
