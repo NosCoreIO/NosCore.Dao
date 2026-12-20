@@ -56,8 +56,8 @@ namespace NosCore.Dao.Interfaces
         /// Attempts to insert or update an entity.
         /// </summary>
         /// <param name="dto">The DTO to insert or update; on insert it receives the key the row was given</param>
-        /// <returns>The inserted or updated DTO</returns>
-        Task<TDto> TryInsertOrUpdateAsync(TDto dto);
+        /// <returns>The inserted or updated DTO, or default when the write failed</returns>
+        Task<TDto?> TryInsertOrUpdateAsync(TDto dto);
 
         /// <summary>
         /// Attempts to insert or update multiple entities.

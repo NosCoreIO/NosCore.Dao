@@ -28,7 +28,7 @@ namespace NosCore.Dao.Tests
         {
             _dbContextBuilder = new DbContextBuilder();
             _dao =
-                new Dao<SimpleEntity, SimpleDto, int>(new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, _dbContextBuilder.CreateContext, TestMapper.Instance);
+                new Dao<SimpleEntity, SimpleDto, int>(new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, TestLogLanguage.Instance, _dbContextBuilder.CreateContext, TestMapper.Instance);
         }
 
         [TestMethod]
@@ -122,6 +122,7 @@ namespace NosCore.Dao.Tests
             Assert.AreEqual(1, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);
 
+            Assert.IsNotNull(result);
             Assert.AreEqual(1, result.Key);
             Assert.AreEqual("test", result.Value);
         }
@@ -296,7 +297,7 @@ namespace NosCore.Dao.Tests
         public void ADtoKeyedWithAnotherTypeThanItsEntityIsRefused()
         {
             var exception = Assert.ThrowsExactly<System.InvalidOperationException>(() =>
-                new Dao<SimpleEntity, LongKeyDto, long>(new Mock<ILogger<Dao<SimpleEntity, LongKeyDto, long>>>().Object,
+                new Dao<SimpleEntity, LongKeyDto, long>(new Mock<ILogger<Dao<SimpleEntity, LongKeyDto, long>>>().Object, TestLogLanguage.Instance,
                     _dbContextBuilder.CreateContext, new Mock<IDaoMapper<SimpleEntity, LongKeyDto>>().Object));
             Assert.Contains(nameof(LongKeyDto.Key), exception.Message);
         }
@@ -304,7 +305,7 @@ namespace NosCore.Dao.Tests
         [TestMethod]
         public void ANullableDtoKeyOfTheEntitysKeyTypeIsAccepted()
         {
-            _ = new Dao<SimpleEntity, NullableKeyDto, int>(new Mock<ILogger<Dao<SimpleEntity, NullableKeyDto, int>>>().Object,
+            _ = new Dao<SimpleEntity, NullableKeyDto, int>(new Mock<ILogger<Dao<SimpleEntity, NullableKeyDto, int>>>().Object, TestLogLanguage.Instance,
                 _dbContextBuilder.CreateContext, new Mock<IDaoMapper<SimpleEntity, NullableKeyDto>>().Object);
         }
     }

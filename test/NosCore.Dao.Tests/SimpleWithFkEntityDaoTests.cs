@@ -36,7 +36,7 @@ namespace NosCore.Dao.Tests
             });
             await init.SaveChangesAsync().ConfigureAwait(false);
             _dao =
-                new Dao<SimpleWithFkEntity, SimpleWithFkDto, int>(new Mock<ILogger<Dao<SimpleWithFkEntity, SimpleWithFkDto, int>>>().Object, _dbContextBuilder, TestMapper.Instance);
+                new Dao<SimpleWithFkEntity, SimpleWithFkDto, int>(new Mock<ILogger<Dao<SimpleWithFkEntity, SimpleWithFkDto, int>>>().Object, TestLogLanguage.Instance, _dbContextBuilder, TestMapper.Instance);
         }
 
         [TestMethod]
@@ -130,6 +130,7 @@ namespace NosCore.Dao.Tests
             Assert.AreEqual(1, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);
 
+            Assert.IsNotNull(result);
             Assert.AreEqual(1, result.Key);
             Assert.AreEqual("test", result.Value);
         }

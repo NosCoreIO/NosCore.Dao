@@ -29,7 +29,7 @@ namespace NosCore.Dao.Tests
         {
             var builder = new DbContextBuilder();
             _dao = new Dao<SimpleEntity, SimpleDto, int>(
-                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object,
+                new Mock<ILogger<Dao<SimpleEntity, SimpleDto, int>>>().Object, TestLogLanguage.Instance,
                 () =>
                 {
                     var context = builder.CreateContext();
