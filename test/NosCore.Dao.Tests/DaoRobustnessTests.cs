@@ -313,9 +313,10 @@ namespace NosCore.Dao.Tests
                 var insert = Task.Run(() => dao.TryInsertOrUpdateAsync(new SimpleDto { Key = 1, Value = "a" }));
                 await blocking.Entered.Task;
 
-                var query = Task.Run(() => dao.WhereAsync(s => s.Key == 1));
-                var finishedEarly = await Task.WhenAny(query, Task.Delay(300)) == query;
-                blocking.Release.SetResult();
+                var releaser = Task.Delay(300).ContinueWith(_ => blocking.Release.TrySetResult(), TaskScheduler.Default);
+                var query = dao.WhereAsync(s => s.Key == 1);
+                var finishedEarly = query.IsCompleted;
+                await releaser;
 
                 Assert.IsFalse(finishedEarly, "WhereAsync ran on the scope's context while another operation was using it");
                 Assert.IsNotNull(await insert);

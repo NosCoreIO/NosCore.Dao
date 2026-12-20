@@ -308,11 +308,15 @@ namespace NosCore.Dao
         }
 
         // The lease is held until the rows are read, so a scope's context is never queried
-        // while another operation is using it.
+        // while another operation is using it, and released before mapping so a mapper may query too.
         private async Task<List<TDto>> MaterializeAsync(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
         {
-            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
-            var entities = await query(lease.Context.Set<TEntity>()).ToListAsync();
+            List<TEntity> entities;
+            using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
+            {
+                entities = await query(lease.Context.Set<TEntity>()).ToListAsync();
+            }
+
             return entities.ConvertAll(ToDto);
         }
 
