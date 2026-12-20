@@ -54,9 +54,11 @@ namespace NosCore.Dao
     internal sealed class DaoQueryProvider<TEntity, TDto> : IDaoQueryProvider
         where TEntity : class
     {
-        private static readonly MethodInfo ScalarAsyncMethod = typeof(DaoQueryProvider<TEntity, TDto>)
-            .GetMethod(nameof(ScalarAsync), BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new MissingMethodException(nameof(ScalarAsync));
+        private static readonly MethodInfo ScalarAsyncMethod = Method(nameof(ScalarAsync));
+
+        private static readonly MethodInfo ReadAllMethod = Method(nameof(ReadAllAsync));
+
+        private static readonly MethodInfo ReadOneMethod = Method(nameof(ReadOneAsync));
 
         private readonly Func<DbContext> _dbContextBuilder;
         private readonly Func<TEntity, TDto> _toDto;
@@ -69,6 +71,10 @@ namespace NosCore.Dao
         }
 
         public DaoQueryable<TDto> Root { get; }
+
+        private static MethodInfo Method(string name) =>
+            typeof(DaoQueryProvider<TEntity, TDto>).GetMethod(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(name);
 
         public IQueryable CreateQuery(Expression expression)
         {
@@ -96,54 +102,56 @@ namespace NosCore.Dao
 
         public async IAsyncEnumerator<T> EnumerateAsync<T>(Expression expression, CancellationToken cancellationToken)
         {
-            var rows = await ListAsync<T>(expression, cancellationToken);
-            foreach (var row in rows)
+            foreach (var row in (await RowsAsync(expression, cancellationToken)).Cast<T>())
             {
                 yield return row;
             }
         }
 
-        private async Task<List<T>> ListAsync<T>(Expression expression, CancellationToken cancellationToken)
+        // Rows are read under the lease and mapped after it, whatever type the query was written
+        // to return: an entity that comes back, even upcast, is always handed out as its DTO.
+        private async Task<List<object?>> RowsAsync(Expression expression, CancellationToken cancellationToken)
         {
-            if (typeof(T) == typeof(TDto))
+            List<object?> rows;
+            using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder, cancellationToken))
             {
-                List<TEntity> entities;
-                using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
-                {
-                    entities = await EntityProvider(lease.Context).CreateQuery<TEntity>(Translate(expression, lease.Context))
-                        .ToListAsync(cancellationToken);
-                }
-
-                return (List<T>)(object)entities.ConvertAll(e => _toDto(e));
+                var translated = Translate(expression, lease.Context);
+                var element = translated.Type.GetInterfaces().Append(translated.Type)
+                    .First(t => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IQueryable<>))
+                    .GetGenericArguments()[0];
+                var read = (Task<List<object?>>)(ReadAllMethod.MakeGenericMethod(element)
+                    .Invoke(null, [EntityProvider(lease.Context), translated, cancellationToken])
+                    ?? throw new InvalidOperationException());
+                rows = await read;
             }
 
-            using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
-            {
-                return await EntityProvider(lease.Context).CreateQuery<T>(Translate(expression, lease.Context))
-                    .ToListAsync(cancellationToken);
-            }
+            return rows.ConvertAll(Mapped);
         }
 
         private async Task<T?> ScalarAsync<T>(Expression expression, CancellationToken cancellationToken)
         {
-            if (typeof(T) == typeof(TDto))
+            object? result;
+            using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder, cancellationToken))
             {
-                TEntity? entity;
-                using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
-                {
-                    entity = await EntityProvider(lease.Context)
-                        .ExecuteAsync<Task<TEntity?>>(Translate(expression, lease.Context), cancellationToken);
-                }
-
-                return entity == null ? default : (T?)(object?)_toDto(entity);
+                var translated = Translate(expression, lease.Context);
+                var read = (Task<object?>)(ReadOneMethod.MakeGenericMethod(translated.Type)
+                    .Invoke(null, [EntityProvider(lease.Context), translated, cancellationToken])
+                    ?? throw new InvalidOperationException());
+                result = await read;
             }
 
-            using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
-            {
-                return await EntityProvider(lease.Context)
-                    .ExecuteAsync<Task<T>>(Translate(expression, lease.Context), cancellationToken);
-            }
+            return (T?)Mapped(result);
         }
+
+        private object? Mapped(object? row) => row is TEntity entity ? _toDto(entity) : row;
+
+        private static async Task<List<object?>> ReadAllAsync<TRow>(IAsyncQueryProvider provider, Expression query,
+            CancellationToken cancellationToken) =>
+            (await provider.CreateQuery<TRow>(query).ToListAsync(cancellationToken)).ConvertAll(row => (object?)row);
+
+        private static async Task<object?> ReadOneAsync<TResult>(IAsyncQueryProvider provider, Expression query,
+            CancellationToken cancellationToken) =>
+            await provider.ExecuteAsync<Task<TResult>>(query, cancellationToken);
 
         private static NotSupportedException SyncQuery() =>
             new("A DAO query only runs asynchronously: use ToListAsync, FirstOrDefaultAsync, CountAsync and the other async operators.");
@@ -210,15 +218,61 @@ namespace NosCore.Dao
                 var method = node.Method;
                 if (method.IsGenericMethod)
                 {
-                    var generics = method.GetGenericArguments();
-                    var substituted = generics.Select(Substitute).ToArray();
-                    if (!generics.SequenceEqual(substituted))
+                    var definition = method.GetGenericMethodDefinition();
+                    var inferred = new Dictionary<Type, Type>();
+                    var formals = definition.GetParameters();
+                    for (var i = 0; i < formals.Length; i++)
                     {
-                        method = method.GetGenericMethodDefinition().MakeGenericMethod(substituted);
+                        Unify(formals[i].ParameterType, arguments[i].Type, inferred);
+                    }
+
+                    var generics = definition.GetGenericArguments()
+                        .Zip(method.GetGenericArguments(), (formal, actual) => inferred.GetValueOrDefault(formal, Substitute(actual)))
+                        .ToArray();
+                    if (!generics.SequenceEqual(method.GetGenericArguments()))
+                    {
+                        method = definition.MakeGenericMethod(generics);
                     }
                 }
 
                 return Expression.Call(target, method, arguments);
+            }
+
+            // Reads a generic method's type arguments back from the rewritten arguments, so a
+            // projection keeps the type it builds while its source becomes the entity.
+            private static void Unify(Type formal, Type actual, Dictionary<Type, Type> inferred)
+            {
+                if (formal.IsGenericParameter)
+                {
+                    inferred.TryAdd(formal, actual);
+                    return;
+                }
+
+                if (!formal.ContainsGenericParameters || !formal.IsGenericType)
+                {
+                    return;
+                }
+
+                var definition = formal.GetGenericTypeDefinition();
+                var match = actual.GetInterfaces().Append(actual).Concat(BaseTypes(actual))
+                    .FirstOrDefault(t => t.IsGenericType && t.GetGenericTypeDefinition() == definition);
+                if (match == null)
+                {
+                    return;
+                }
+
+                foreach (var (f, a) in formal.GetGenericArguments().Zip(match.GetGenericArguments()))
+                {
+                    Unify(f, a, inferred);
+                }
+            }
+
+            private static IEnumerable<Type> BaseTypes(Type type)
+            {
+                for (var current = type.BaseType; current != null; current = current.BaseType)
+                {
+                    yield return current;
+                }
             }
 
             private static Type Substitute(Type type)

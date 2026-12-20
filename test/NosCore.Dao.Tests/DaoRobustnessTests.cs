@@ -313,15 +313,44 @@ namespace NosCore.Dao.Tests
                 var insert = Task.Run(() => dao.TryInsertOrUpdateAsync(new SimpleDto { Key = 1, Value = "a" }));
                 await blocking.Entered.Task;
 
-                var releaser = Task.Delay(300).ContinueWith(_ => blocking.Release.TrySetResult(), TaskScheduler.Default);
-                var query = dao.Where(s => s.Key == 1).ToListAsync();
-                var finishedEarly = query.IsCompleted;
-                await releaser;
+                Task<List<SimpleDto>>? query = null;
+                var releaser = Task.Delay(300).ContinueWith(_ =>
+                {
+                    var done = query?.IsCompleted ?? false;
+                    blocking.Release.TrySetResult();
+                    return done;
+                }, TaskScheduler.Default);
+                query = dao.Where(s => s.Key == 1).ToListAsync();
+                var finishedEarly = await releaser;
 
                 Assert.IsFalse(finishedEarly, "The query ran on the scope's context while another operation was using it");
                 Assert.IsNotNull(await insert);
                 Assert.HasCount(1, await query);
                 await transaction.CommitAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AQueryWaitingForTheScopeCanBeCancelled()
+        {
+            var blocking = new BlockingSaveInterceptor();
+            var builder = new DbContextBuilder(blocking);
+            var dao = SimpleDao(builder);
+            var scope = new DaoTransactionScope(builder.CreateContext);
+
+            await using (var transaction = scope.Begin())
+            {
+                blocking.Block = true;
+                var insert = Task.Run(() => dao.TryInsertOrUpdateAsync(new SimpleDto { Key = 1, Value = "a" }));
+                await blocking.Entered.Task;
+                using var cancellation = new CancellationTokenSource();
+
+                var query = dao.Where(s => s.Key == 1).ToListAsync(cancellation.Token);
+                await cancellation.CancelAsync();
+
+                await Assert.ThrowsAsync<OperationCanceledException>(() => query);
+                blocking.Release.TrySetResult();
+                Assert.IsNotNull(await insert);
             }
         }
     }

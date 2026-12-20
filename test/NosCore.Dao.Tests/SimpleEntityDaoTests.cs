@@ -286,6 +286,24 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task AProjectionKeepsTheTypeItBuildsAndAnUpcastRowIsStillADto()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>().AddRangeAsync(
+                new SimpleEntity { Key = 8, Value = "a" }, new SimpleEntity { Key = 9, Value = "b" });
+            await otherContext.SaveChangesAsync();
+
+            var built = await _dao.Where(s => s.Key > 7).OrderBy(s => s.Key)
+                .Select(s => new SimpleDto { Key = s.Key, Value = s.Value + "!" }).ToListAsync();
+            var upcast = await _dao.Where(s => s.Key > 7).Cast<object>().ToListAsync();
+            var first = await _dao.Where(s => s.Key > 7).OrderBy(s => s.Key).Cast<object>().FirstOrDefaultAsync();
+
+            CollectionAssert.AreEqual(new[] { "a!", "b!" }, built.Select(s => s.Value).ToArray());
+            Assert.IsTrue(upcast.All(row => row is SimpleDto));
+            Assert.AreEqual(8, (first as SimpleDto)?.Key);
+        }
+
+        [TestMethod]
         public void AQueryIsNeverReadSynchronously()
         {
             Assert.ThrowsExactly<NotSupportedException>(() => _dao.Where(s => s.Key > 7).ToList());
