@@ -123,7 +123,7 @@ namespace NosCore.Dao.Tests
             await dao.TryInsertOrUpdateAsync(new List<SimpleDto> { new() { Key = 2, Value = "b" } });
             await dao.FirstOrDefaultAsync(s => s.Key == 1);
             Assert.HasCount(2, dao.LoadAll().ToList());
-            Assert.HasCount(1, dao.Where(s => s.Key == 2)!.ToList());
+            Assert.HasCount(1, await dao.WhereAsync(s => s.Key == 2));
             await dao.TryDeleteAsync(1);
             await dao.TryDeleteAsync(new[] { 2 });
 
@@ -300,7 +300,7 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
-        public async Task SyncQueriesInsideAScopeWaitForInFlightOperations()
+        public async Task QueriesInsideAScopeWaitForInFlightOperations()
         {
             var blocking = new BlockingSaveInterceptor();
             var builder = new DbContextBuilder(blocking);
@@ -313,11 +313,11 @@ namespace NosCore.Dao.Tests
                 var insert = Task.Run(() => dao.TryInsertOrUpdateAsync(new SimpleDto { Key = 1, Value = "a" }));
                 await blocking.Entered.Task;
 
-                var query = Task.Run(() => dao.Where(s => s.Key == 1)!.ToList());
+                var query = Task.Run(() => dao.WhereAsync(s => s.Key == 1));
                 var finishedEarly = await Task.WhenAny(query, Task.Delay(300)) == query;
                 blocking.Release.SetResult();
 
-                Assert.IsFalse(finishedEarly, "Where ran on the scope's context while another operation was using it");
+                Assert.IsFalse(finishedEarly, "WhereAsync ran on the scope's context while another operation was using it");
                 Assert.IsNotNull(await insert);
                 Assert.HasCount(1, await query);
                 await transaction.CommitAsync();

@@ -67,6 +67,7 @@ var instances = new Dao<TphBaseEntity, ITphBaseDto, int>(
     loggerFactory.CreateLogger<Dao<TphBaseEntity, ITphBaseDto, int>>(), logLanguage, dbContextBuilder, mapper);
 
 var item = await items.FirstOrDefaultAsync(i => i.Id == id);
+var swords = await items.WhereAsync(i => i.Name == "Sword");
 if (item != null)
 {
     item.Name = "Renamed";

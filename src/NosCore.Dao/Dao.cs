@@ -289,15 +289,31 @@ namespace NosCore.Dao
         }
 
         /// <inheritdoc />
-        public IEnumerable<TDto> Where(Expression<Func<TDto, bool>> predicate)
+        public Task<List<TDto>> LoadAllAsync()
         {
-            return Materialize(entities => entities.Where(predicate.ReplaceParameter<TDto, TEntity>())).Select(ToDto);
+            return MaterializeAsync(entities => entities);
+        }
+
+        /// <inheritdoc />
+        public Task<List<TDto>> WhereAsync(Expression<Func<TDto, bool>> predicate)
+        {
+            var entityPredicate = predicate.ReplaceParameter<TDto, TEntity>();
+            return MaterializeAsync(entities => entities.Where(entityPredicate));
         }
 
         private List<TEntity> Materialize(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
         {
             using var lease = AmbientDbContext.LeaseSync(_dbContextBuilder);
             return query(lease.Context.Set<TEntity>()).ToList();
+        }
+
+        // The lease is held until the rows are read, so a scope's context is never queried
+        // while another operation is using it.
+        private async Task<List<TDto>> MaterializeAsync(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
+        {
+            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
+            var entities = await query(lease.Context.Set<TEntity>()).ToListAsync();
+            return entities.ConvertAll(ToDto);
         }
 
         // A row the database keyed on insert is otherwise written again as a new row by the next upsert of the same DTO.

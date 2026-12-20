@@ -18,7 +18,8 @@ namespace NosCore.Dao.Interfaces
     public interface IDao<out TDto>
     {
         /// <summary>
-        /// Loads all entities from the database.
+        /// Loads all entities from the database, blocking until they are read. Meant for startup caches
+        /// built where no await is possible; prefer <see cref="IDao{TDto,TPk}.LoadAllAsync"/> elsewhere.
         /// </summary>
         /// <returns>An enumerable collection of DTOs</returns>
         IEnumerable<TDto> LoadAll();
@@ -67,10 +68,16 @@ namespace NosCore.Dao.Interfaces
         Task<bool> TryInsertOrUpdateAsync(IEnumerable<TDto> dtos);
 
         /// <summary>
-        /// Filters entities based on a predicate.
+        /// Loads every entity without blocking the calling thread.
         /// </summary>
-        /// <param name="predicate">The filter expression</param>
-        /// <returns>An enumerable of filtered DTOs, or null if operation failed</returns>
-        IEnumerable<TDto>? Where(Expression<Func<TDto, bool>> predicate);
+        /// <returns>Every DTO</returns>
+        Task<List<TDto>> LoadAllAsync();
+
+        /// <summary>
+        /// Loads the entities matching a predicate without blocking the calling thread.
+        /// </summary>
+        /// <param name="predicate">The filter expression, translated to SQL</param>
+        /// <returns>The matching DTOs</returns>
+        Task<List<TDto>> WhereAsync(Expression<Func<TDto, bool>> predicate);
     }
 }

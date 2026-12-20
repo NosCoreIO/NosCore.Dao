@@ -255,7 +255,7 @@ namespace NosCore.Dao.Tests
             otherContext.Set<TphBaseEntity>().Add(new Tph2Entity() { Key = 9, Value = "test", SpecificPropertyTph2 = 2 });
             await otherContext.SaveChangesAsync().ConfigureAwait(false);
 
-            var loadAll = _dao.Where(s=>s.Key == 7 || s.Key == 8).ToList();
+            var loadAll = await _dao.WhereAsync(s=>s.Key == 7 || s.Key == 8);
             Assert.HasCount(2, loadAll);
             Assert.AreEqual(7, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);

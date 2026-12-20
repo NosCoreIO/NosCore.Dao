@@ -200,7 +200,7 @@ namespace NosCore.Dao.Tests
                 .AddRangeAsync(new SimpleWithFkEntity { Key = 8, Value = "thisisatest", Fk = 1 }, new SimpleWithFkEntity { Key = 9, Value = "test", Fk = 1 }).ConfigureAwait(false);
             await otherContext.SaveChangesAsync().ConfigureAwait(false);
 
-            var loadAll = _dao.Where(s => s.Key == 9).ToList();
+            var loadAll = await _dao.WhereAsync(s => s.Key == 9);
             Assert.HasCount(1, loadAll);
             Assert.AreEqual(9, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);

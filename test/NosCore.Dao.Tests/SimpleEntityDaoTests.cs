@@ -97,6 +97,20 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task CanLoadAllAsync()
+        {
+            var otherContext = _dbContextBuilder.CreateContext();
+            await otherContext.Set<SimpleEntity>()
+                .AddRangeAsync(new SimpleEntity { Key = 8, Value = "thisisatest" }, new SimpleEntity { Key = 9, Value = "test" });
+            await otherContext.SaveChangesAsync();
+
+            var loadAll = await _dao.LoadAllAsync();
+
+            CollectionAssert.AreEquivalent(new[] { 8, 9 }, loadAll.Select(dto => dto.Key).ToArray());
+            Assert.AreEqual("test", loadAll.Single(dto => dto.Key == 9).Value);
+        }
+
+        [TestMethod]
         public async Task CanLoadAll()
         {
             var otherContext = _dbContextBuilder.CreateContext();
@@ -232,7 +246,7 @@ namespace NosCore.Dao.Tests
                 .AddRangeAsync(new SimpleEntity { Key = 8, Value = "thisisatest" }, new SimpleEntity { Key = 9, Value = "test" }).ConfigureAwait(false);
             await otherContext.SaveChangesAsync().ConfigureAwait(false);
 
-            var loadAll = _dao.Where(s => s.Key == 9).ToList();
+            var loadAll = await _dao.WhereAsync(s => s.Key == 9);
             Assert.HasCount(1, loadAll);
             Assert.AreEqual(9, loadAll.First().Key);
             Assert.AreEqual("test", loadAll.First().Value);
@@ -248,7 +262,7 @@ namespace NosCore.Dao.Tests
             var key = 9;
             var wanted = new SimpleDto { Key = 8, Value = "thisisatest" };
 
-            var byLocal = _dao.Where(s => s.Key == key).ToList();
+            var byLocal = await _dao.WhereAsync(s => s.Key == key);
             var byMember = await _dao.FirstOrDefaultAsync(s => s.Value == wanted.Value);
 
             Assert.AreEqual(9, byLocal.Single().Key);

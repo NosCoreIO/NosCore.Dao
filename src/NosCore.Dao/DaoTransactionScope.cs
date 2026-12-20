@@ -65,7 +65,7 @@ namespace NosCore.Dao
             }
         }
 
-        // For the sync query methods, which materialize their results before returning
+        // For LoadAll, which materializes its results before returning
         // and can therefore hold the lease for the whole query.
         public static Lease LeaseSync(Func<DbContext> fallback)
         {
