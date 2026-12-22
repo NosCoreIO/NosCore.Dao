@@ -35,7 +35,7 @@
     </PackageReference>
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="11.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.0" />
-    <PackageReference Include="NosCore.Shared" Version="8.0.0" />
+    <PackageReference Include="NosCore.Shared" Version="9.1.1" />
   </ItemGroup>
 
   <ItemGroup>
