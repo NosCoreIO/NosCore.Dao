@@ -302,10 +302,12 @@ namespace NosCore.Dao
             return _query.Root.Where(predicate);
         }
 
+        // The rows are only mapped to DTOs, so tracking them would cost the identity lookups for nothing
+        // and leave them in a transaction scope's context.
         private List<TEntity> Materialize(Func<IQueryable<TEntity>, IQueryable<TEntity>> query)
         {
             using var lease = AmbientDbContext.LeaseSync(_dbContextBuilder);
-            return query(lease.Context.Set<TEntity>()).ToList();
+            return query(lease.Context.Set<TEntity>().AsNoTracking()).ToList();
         }
 
         // The lease is held until the rows are read, so a scope's context is never queried
@@ -315,7 +317,7 @@ namespace NosCore.Dao
             List<TEntity> entities;
             using (var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder))
             {
-                entities = await query(lease.Context.Set<TEntity>()).ToListAsync();
+                entities = await query(lease.Context.Set<TEntity>().AsNoTracking()).ToListAsync();
             }
 
             return entities.ConvertAll(ToDto);
