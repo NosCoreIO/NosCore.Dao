@@ -140,7 +140,17 @@ namespace NosCore.Dao
             }
 
             var context = dbContextBuilder();
-            var transaction = context.Database.BeginTransaction();
+            IDbContextTransaction transaction;
+            try
+            {
+                transaction = context.Database.BeginTransaction();
+            }
+            catch
+            {
+                context.Dispose();
+                throw;
+            }
+
             var holder = AmbientDbContext.Attach(context);
             return new DaoTransaction(holder, context, transaction);
         }

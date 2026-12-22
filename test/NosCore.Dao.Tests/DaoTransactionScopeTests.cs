@@ -4,8 +4,11 @@
 // |_|\__|\__/ |___/ \__/\__/|_|_\___|
 // -----------------------------------
 
+using System;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
 using NosCore.Dao.Tests.Database;
@@ -144,6 +147,46 @@ namespace NosCore.Dao.Tests
 
             Assert.IsEmpty(_dbContextBuilder.CreateContext().Set<SimpleEntity>().ToList());
             Assert.HasCount(1, second.CreateContext().Set<SimpleEntity>().ToList());
+        }
+
+        [TestMethod]
+        public async Task ReadingEverythingInsideAScopeTracksNothing()
+        {
+            await _dao.TryInsertOrUpdateAsync(new[] { new SimpleDto { Key = 1, Value = "first" }, new SimpleDto { Key = 2, Value = "second" } });
+
+            await using (_scope.Begin())
+            {
+                Assert.HasCount(2, _dao.LoadAll().ToList());
+                Assert.HasCount(2, await _dao.LoadAllAsync());
+                Assert.IsEmpty(_dbContextBuilder.CreatedContexts.Last().ChangeTracker.Entries());
+            }
+        }
+
+        [TestMethod]
+        public void AContextWhoseTransactionFailsToStartIsDisposed()
+        {
+            var failing = new FailingTransactionInterceptor();
+            var builder = new DbContextBuilder(failing);
+            var scope = new DaoTransactionScope(() =>
+            {
+                var context = builder.CreateContext();
+                failing.Fails = true;
+                return context;
+            });
+
+            Assert.ThrowsExactly<InvalidOperationException>(() => scope.Begin());
+
+            Assert.ThrowsExactly<ObjectDisposedException>(() => _ = builder.CreatedContexts.Single().Model);
+        }
+
+        // Creating the test database runs in a transaction of its own, so the failure starts after it.
+        private sealed class FailingTransactionInterceptor : DbTransactionInterceptor
+        {
+            public bool Fails { get; set; }
+
+            public override InterceptionResult<DbTransaction> TransactionStarting(DbConnection connection,
+                TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result) =>
+                Fails ? throw new InvalidOperationException("The transaction cannot start.") : result;
         }
     }
 }
