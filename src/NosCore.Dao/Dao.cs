@@ -177,6 +177,11 @@ namespace NosCore.Dao
                 return false;
             }
 
+            if (enumerable.Count == 0)
+            {
+                return true;
+            }
+
             return await TryRunAsync(async context =>
             {
                 var dbset = context.Set<TEntity>();
@@ -237,6 +242,11 @@ namespace NosCore.Dao
                 AmbientDbContext.Fail(e);
                 _logger.LogError(e, _logLanguage[LogLanguageKey.BATCH_FAILED], nameof(TryDeleteAsync), typeof(TEntity).Name);
                 return null;
+            }
+
+            if (keys.Length == 0)
+            {
+                return [];
             }
 
             return await TryRunAsync<IEnumerable<TDto>?>(async context =>

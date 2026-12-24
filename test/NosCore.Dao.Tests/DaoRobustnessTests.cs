@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -58,6 +59,17 @@ namespace NosCore.Dao.Tests
                 }
 
                 return result;
+            }
+        }
+
+        private sealed class CompilationCounter : IQueryExpressionInterceptor
+        {
+            public int Compilations;
+
+            public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData)
+            {
+                Interlocked.Increment(ref Compilations);
+                return queryExpression;
             }
         }
 
@@ -281,6 +293,46 @@ namespace NosCore.Dao.Tests
             Assert.IsEmpty(deleted);
             var row = builder.CreateContext().Set<CompositeEntity>().Single();
             Assert.AreEqual("kept", row.Value);
+        }
+
+        [TestMethod]
+        public async Task EmptyBatchesDoNotReachTheDatabase()
+        {
+            var counter = new SelectCounter();
+            var builder = new DbContextBuilder(counter);
+            var dao = SimpleDao(builder);
+            await dao.TryInsertOrUpdateAsync(new SimpleDto { Key = 1 });
+
+            counter.Selects = 0;
+            Assert.IsTrue(await dao.TryInsertOrUpdateAsync(new List<SimpleDto>()));
+            Assert.IsEmpty(await dao.TryDeleteAsync(Array.Empty<int>()) ?? [new SimpleDto()]);
+            Assert.AreEqual(0, counter.Selects);
+        }
+
+        [TestMethod]
+        public async Task OtherKeysReuseTheCompiledQuery()
+        {
+            var counter = new CompilationCounter();
+            var dao = SimpleDao(new DbContextBuilder(counter));
+            await dao.TryInsertOrUpdateAsync(new List<SimpleDto> { new() { Key = 1 }, new() { Key = 2 } });
+            await dao.TryDeleteAsync(new[] { 1 });
+
+            counter.Compilations = 0;
+            Assert.IsTrue(await dao.TryInsertOrUpdateAsync(new List<SimpleDto> { new() { Key = 3 }, new() { Key = 4 } }));
+            Assert.HasCount(1, (await dao.TryDeleteAsync(new[] { 3 }))!.ToList());
+            Assert.AreEqual(0, counter.Compilations);
+        }
+
+        [TestMethod]
+        public async Task OtherCompositeKeysReuseTheCompiledQuery()
+        {
+            var counter = new CompilationCounter();
+            var dao = CompositeDao(new DbContextBuilder(counter));
+            await dao.TryInsertOrUpdateAsync(new List<CompositeDto> { new() { Key1 = 1, Key2 = 2 } });
+
+            counter.Compilations = 0;
+            Assert.IsTrue(await dao.TryInsertOrUpdateAsync(new List<CompositeDto> { new() { Key1 = 3, Key2 = 4 } }));
+            Assert.AreEqual(0, counter.Compilations);
         }
 
         [TestMethod]

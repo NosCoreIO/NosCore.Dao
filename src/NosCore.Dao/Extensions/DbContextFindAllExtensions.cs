@@ -52,12 +52,20 @@ namespace NosCore.Dao.Extensions
             return keyProperty.Length == 1 ? dbSet.FindAll(keyProperty, list) : dbSet.FindAllComposite(keyProperty, list);
         }
 
+        // Read the way a lambda reads a captured variable, so the values are sent as parameters. As constants
+        // they would be part of the query, which is then translated and compiled again for every new key.
+        private static Expression AsParameter(object? value, Type type)
+        {
+            var captured = Activator.CreateInstance(typeof(StrongBox<>).MakeGenericType(type), [value]) ?? throw new InvalidOperationException();
+            return Expression.Field(Expression.Constant(captured), nameof(StrongBox<object>.Value));
+        }
+
         private static IQueryable<T> FindAll<T, TKey>(this DbSet<T> dbSet, PropertyInfo[] keyProperty, List<TKey> list)
             where T : class
         {
             var parameter = Expression.Parameter(typeof(T), "e");
             var methodInfo = typeof(List<TKey>).GetMethod("Contains") ?? throw new InvalidOperationException();
-            var body = Expression.Call(Expression.Constant(list, typeof(List<TKey>)), methodInfo,
+            var body = Expression.Call(AsParameter(list, typeof(List<TKey>)), methodInfo,
                 Expression.MakeMemberAccess(parameter, keyProperty.First()));
             var predicateExpression = Expression.Lambda<Func<T, bool>>(body, parameter);
             return dbSet.Where(predicateExpression);
@@ -73,7 +81,7 @@ namespace NosCore.Dao.Extensions
                     : (key ?? throw new InvalidOperationException()).GetType().GetFields().OrderBy(field => field.MetadataToken)
                         .Select(field => field.GetValue(key));
                 return values
-                    .Select((value, i) => (Expression)Expression.Equal(Expression.Constant(value), Expression.Property(entity, keyProperty[i].Name)))
+                    .Select((value, i) => (Expression)Expression.Equal(AsParameter(value, keyProperty[i].PropertyType), Expression.Property(entity, keyProperty[i].Name)))
                     .Aggregate((left, right) => Expression.AndAlso(left, right));
             }
 
