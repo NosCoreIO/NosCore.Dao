@@ -140,7 +140,7 @@ namespace NosCore.Dao
                 result = await read;
             }
 
-            return (T?)Mapped(result);
+            return result is null ? default : (T?)Mapped(result);
         }
 
         private object? Mapped(object? row) => row is TEntity entity ? _toDto(entity) : row;
