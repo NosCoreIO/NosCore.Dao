@@ -288,12 +288,9 @@ namespace NosCore.Dao
         }
 
         /// <inheritdoc />
-        public async Task<TDto?> FirstOrDefaultAsync(Expression<Func<TDto, bool>> predicate)
+        public Task<TDto?> FirstOrDefaultAsync(Expression<Func<TDto, bool>> predicate)
         {
-            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
-            var context = lease.Context;
-            var ent = await context.Set<TEntity>().FirstOrDefaultAsync(predicate.ReplaceParameter<TDto, TEntity>());
-            return ent == null ? default : ToDto(ent);
+            return _query.Root.FirstOrDefaultAsync(predicate);
         }
 
         /// <inheritdoc />

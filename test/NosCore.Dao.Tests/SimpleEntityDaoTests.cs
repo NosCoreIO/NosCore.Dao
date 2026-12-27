@@ -311,6 +311,17 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task ASingleRowCanBeFoundWithAConditionInsideTheCondition()
+        {
+            await _dao.TryInsertOrUpdateAsync(new[] { new SimpleDto { Key = 8, Value = "a" }, new SimpleDto { Key = 9, Value = "b" } }).OrThrowAsync();
+            var wanted = new[] { 9, 10 };
+
+            var found = await _dao.FirstOrDefaultAsync(s => wanted.Any(key => key == s.Key));
+
+            Assert.AreEqual("b", found?.Value);
+        }
+
+        [TestMethod]
         public async Task AWhereClauseCanUseCapturedValues()
         {
             var otherContext = _dbContextBuilder.CreateContext();

@@ -39,6 +39,15 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task FirstOrDefaultWithoutAMatchGivesAStructDtoAtItsDefault()
+        {
+            var dao = new Dao<SimpleEntity, StructDto, int>(
+                NullLogger<Dao<SimpleEntity, StructDto, int>>.Instance, TestLogLanguage.Instance, _contexts.CreateContext, new Mapper());
+
+            Assert.AreEqual(default, await dao.FirstOrDefaultAsync(dto => dto.Key == 9));
+        }
+
+        [TestMethod]
         public async Task AKeyDeclaredInAnotherOrderThanTheEntitysUpdatesItsOwnRow()
         {
             await Reversed.TryInsertOrUpdateAsync(new ReversedKeyDto { Key1 = 1, Key2 = 2, Value = "old" });
@@ -73,6 +82,8 @@ namespace NosCore.Dao.Tests
             public string? Value { get; set; }
         }
 
+        private record struct StructDto(int Key);
+
         private sealed class ReversedKeyDto
         {
             public string? Value { get; set; }
@@ -82,9 +93,13 @@ namespace NosCore.Dao.Tests
             public int Key1 { get; set; }
         }
 
-        private sealed class Mapper : IDaoMapper<SimpleEntity, DerivedDto>, IDaoMapper<CompositeEntity, ReversedKeyDto>
+        private sealed class Mapper : IDaoMapper<SimpleEntity, DerivedDto>, IDaoMapper<SimpleEntity, StructDto>, IDaoMapper<CompositeEntity, ReversedKeyDto>
         {
             public DerivedDto ToDto(SimpleEntity entity) => new() { Key = entity.Key, Value = entity.Value };
+
+            StructDto IDaoMapper<SimpleEntity, StructDto>.ToDto(SimpleEntity entity) => new(entity.Key);
+
+            public SimpleEntity ToEntity(StructDto dto) => new() { Key = dto.Key };
 
             public SimpleEntity ToEntity(DerivedDto dto) => new() { Key = dto.Key, Value = dto.Value };
 
