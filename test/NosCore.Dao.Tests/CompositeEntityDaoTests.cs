@@ -7,6 +7,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
 using NosCore.Dao.Tests.Database;
@@ -56,6 +57,29 @@ namespace NosCore.Dao.Tests
             Assert.AreEqual(8, loadAll.First().Key1);
             Assert.AreEqual(8, loadAll.First().Key2);
             Assert.AreEqual("blabla", loadAll.First().Value);
+        }
+
+        [TestMethod]
+        public async Task CanUpsertAndDeleteALargeBatch()
+        {
+            var keys = Enumerable.Range(1, 5000).Select(i => (i, i + 1)).ToList();
+
+            Assert.IsTrue(await _dao.TryInsertOrUpdateAsync(keys.Select(key => new CompositeDto { Key1 = key.Item1, Key2 = key.Item2 })));
+            Assert.HasCount(keys.Count, await _dao.TryDeleteAsync(keys) ?? []);
+        }
+
+        [TestMethod]
+        public async Task ARepeatedKeyIsDeletedOnceWithoutTracking()
+        {
+            var dao = new Dao<CompositeEntity, CompositeDto, (int, int)>(new Mock<ILogger<Dao<CompositeEntity, CompositeDto, (int, int)>>>().Object, TestLogLanguage.Instance, () =>
+            {
+                var context = _dbContextBuilder.CreateContext();
+                context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+                return context;
+            }, TestMapper.Instance);
+            await _dao.TryInsertOrUpdateAsync(new CompositeDto { Key1 = 8, Key2 = 8, Value = "test" });
+
+            Assert.HasCount(1, await dao.TryDeleteAsync(Enumerable.Repeat((8, 8), 300)) ?? []);
         }
 
         [TestMethod]

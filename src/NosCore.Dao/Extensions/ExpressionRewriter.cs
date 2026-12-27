@@ -40,7 +40,7 @@ namespace NosCore.Dao.Extensions
             protected override Expression VisitMember(MemberExpression node)
             {
                 // replace parameter member access with new type
-                if ((node.Member.DeclaringType == typeof(TFrom)) && node.Expression is ParameterExpression)
+                if (node.Expression is ParameterExpression { Type: var type } && type == typeof(TFrom))
                 {
                     return Expression.PropertyOrField(_parameter, node.Member.Name);
                 }
