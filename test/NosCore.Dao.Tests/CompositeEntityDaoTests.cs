@@ -59,6 +59,15 @@ namespace NosCore.Dao.Tests
         }
 
         [TestMethod]
+        public async Task CanUpsertAndDeleteALargeBatch()
+        {
+            var keys = Enumerable.Range(1, 5000).Select(i => (i, i + 1)).ToList();
+
+            Assert.IsTrue(await _dao.TryInsertOrUpdateAsync(keys.Select(key => new CompositeDto { Key1 = key.Item1, Key2 = key.Item2 })));
+            Assert.HasCount(keys.Count, await _dao.TryDeleteAsync(keys) ?? []);
+        }
+
+        [TestMethod]
         public async Task CanInsertMultipleDtos()
         {
             var compositeDtos = new List<CompositeDto>

@@ -57,9 +57,11 @@ namespace NosCore.Dao
             var ambientContext = AmbientDbContext.Current;
             using var ownedContext = ambientContext == null ? _dbContextBuilder() : null;
             var model = (ambientContext ?? ownedContext ?? throw new InvalidOperationException()).Model;
-            var entityKey = model.FindEntityType(typeof(TEntity))?.FindPrimaryKey()?.Properties
-                .ToDictionary(x => x.Name, x => x.ClrType) ?? new Dictionary<string, Type>();
-            var key = typeof(TDto).GetProperties().Where(s => entityKey.ContainsKey(s.Name)).ToArray();
+            var keyProperties = model.FindEntityType(typeof(TEntity))?.FindPrimaryKey()?.Properties.ToList() ?? [];
+            var entityKey = keyProperties.ToDictionary(x => x.Name, x => x.ClrType);
+            // In the entity's order, which is the one FindAsync and a composite TPk are read in.
+            var key = typeof(TDto).GetProperties().Where(s => entityKey.ContainsKey(s.Name))
+                .OrderBy(s => keyProperties.FindIndex(x => x.Name == s.Name)).ToArray();
             _primaryKey = key.Any() ? key : throw new KeyNotFoundException();
             // Only a key the entity exposes is matched and written back, so only that one has to agree.
             var mismatch = key.FirstOrDefault(part => typeof(TEntity).GetProperty(part.Name) != null
@@ -187,9 +189,9 @@ namespace NosCore.Dao
                 var dbset = context.Set<TEntity>();
                 var pairs = enumerable.Select(dto => (Dto: dto, Entity: ToEntity(dto))).ToList();
                 var existing = _primaryKey.Length > 1
-                    ? dbset.FindAll(EntityKey, enumerable.Select(dto => _primaryKey.Select(part => part.GetValue(dto, null))).ToArray())
-                    : dbset.FindAll(EntityKey, enumerable.Select(dto => _primaryKey[0].GetValue(dto, null) is TPk pk ? pk : throw new InvalidOperationException()).ToArray());
-                var entityfounds = (await existing.ToListAsync())
+                    ? FindAllAsync(dbset, enumerable.Select(dto => _primaryKey.Select(part => part.GetValue(dto, null))).ToArray())
+                    : FindAllAsync(dbset, enumerable.Select(dto => _primaryKey[0].GetValue(dto, null) is TPk pk ? pk : throw new InvalidOperationException()).ToArray());
+                var entityfounds = (await existing)
                     .ToDictionary(s => EntityKey.Select(part => part.GetValue(s, null)).GetTuple(), x => x);
 
                 var entitytoadd = new List<(TDto Dto, TEntity Entity)>();
@@ -252,7 +254,7 @@ namespace NosCore.Dao
             return await TryRunAsync<IEnumerable<TDto>?>(async context =>
             {
                 var dbset = context.Set<TEntity>();
-                var toDelete = await dbset.FindAll(EntityKey, keys).ToListAsync();
+                var toDelete = await FindAllAsync(dbset, keys);
                 var deletedDto = toDelete.Select(ToDto).ToList();
                 dbset.RemoveRange(toDelete);
                 await context.SaveChangesAsync();
@@ -288,10 +290,7 @@ namespace NosCore.Dao
         /// <inheritdoc />
         public async Task<TDto?> FirstOrDefaultAsync(Expression<Func<TDto, bool>> predicate)
         {
-            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
-            var context = lease.Context;
-            var ent = await context.Set<TEntity>().FirstOrDefaultAsync(predicate.ReplaceParameter<TDto, TEntity>());
-            return ent == null ? default : ToDto(ent);
+            return await _query.Root.FirstOrDefaultAsync(predicate);
         }
 
         /// <inheritdoc />
@@ -310,6 +309,26 @@ namespace NosCore.Dao
         public IQueryable<TDto> Where(Expression<Func<TDto, bool>> predicate)
         {
             return _query.Root.Where(predicate);
+        }
+
+        // A composite lookup has one condition per key, and a database only takes so many in one query.
+        private const int CompositeKeysPerQuery = 256;
+
+        private async Task<IReadOnlyCollection<TEntity>> FindAllAsync<TKey>(DbSet<TEntity> dbSet, TKey[] keys)
+        {
+            if (_primaryKey.Length == 1)
+            {
+                return await dbSet.FindAll(EntityKey, keys).ToListAsync();
+            }
+
+            // A key asked for twice may be read by two queries, which hand out the same tracked entity.
+            var found = new HashSet<TEntity>(ReferenceEqualityComparer.Instance);
+            foreach (var chunk in keys.Chunk(CompositeKeysPerQuery))
+            {
+                found.UnionWith(await dbSet.FindAll(EntityKey, chunk).ToListAsync());
+            }
+
+            return found;
         }
 
         // The rows are only mapped to DTOs, so tracking them would cost the identity lookups for nothing
