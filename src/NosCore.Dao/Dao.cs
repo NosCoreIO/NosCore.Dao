@@ -290,7 +290,10 @@ namespace NosCore.Dao
         /// <inheritdoc />
         public async Task<TDto?> FirstOrDefaultAsync(Expression<Func<TDto, bool>> predicate)
         {
-            return await _query.Root.FirstOrDefaultAsync(predicate);
+            using var lease = await AmbientDbContext.LeaseAsync(_dbContextBuilder);
+            var context = lease.Context;
+            var ent = await context.Set<TEntity>().FirstOrDefaultAsync(predicate.ReplaceParameter<TDto, TEntity>());
+            return ent == null ? default : ToDto(ent);
         }
 
         /// <inheritdoc />
@@ -321,14 +324,17 @@ namespace NosCore.Dao
                 return await dbSet.FindAll(EntityKey, keys).ToListAsync();
             }
 
-            // A key asked for twice may be read by two queries, which hand out the same tracked entity.
-            var found = new HashSet<TEntity>(ReferenceEqualityComparer.Instance);
+            // A key asked for twice may be read by two queries.
+            var found = new Dictionary<ITuple, TEntity>();
             foreach (var chunk in keys.Chunk(CompositeKeysPerQuery))
             {
-                found.UnionWith(await dbSet.FindAll(EntityKey, chunk).ToListAsync());
+                foreach (var entity in await dbSet.FindAll(EntityKey, chunk).ToListAsync())
+                {
+                    found.TryAdd(EntityKey.Select(part => part.GetValue(entity, null)).GetTuple(), entity);
+                }
             }
 
-            return found;
+            return found.Values;
         }
 
         // The rows are only mapped to DTOs, so tracking them would cost the identity lookups for nothing
